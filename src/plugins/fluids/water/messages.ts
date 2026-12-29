@@ -1,3 +1,4 @@
+import type { Stuff } from "../liquids";
 import type { Disc, SceneId } from "./scenes";
 
 /** What stands in the water, in the tank's metres: x, y, x, y and on. */
@@ -16,8 +17,8 @@ export interface Shapes {
 
 /** What fills the tank, as far as it matters to how it moves. */
 export interface Runs {
-  /** Viscosity over density, m^2/s. */
-  viscosity: number;
+  /** By the numbers the particles bear. */
+  liquids: Stuff[];
   /** m/s^2 */
   gravity: number;
 }
@@ -29,6 +30,8 @@ export interface Drag {
   active: boolean;
   x: number;
   y: number;
+  /** It pours the liquid of this number instead of pushing what is there. */
+  pours?: number;
 }
 
 export type ToSolver =
@@ -40,7 +43,8 @@ export type ToSolver =
       shapes: Shapes;
       liquid: Runs;
     }
-  | { type: "liquid"; liquid: Runs }
+  /** `whole`: all there is becomes the first of them. */
+  | { type: "liquid"; liquid: Runs; whole: boolean }
   | { type: "shapes"; shapes: Shapes }
   /** Solve this much more time, in seconds, and send the picture. */
   | { type: "solve"; duration: number }
@@ -61,6 +65,8 @@ export interface Key {
   count: number;
   pos: Float32Array<ArrayBuffer>;
   spray: Float32Array<ArrayBuffer>;
+  /** Which liquid each particle is of, where there are several. */
+  kinds?: Uint8Array<ArrayBuffer>;
   disc: Disc;
   /**
    * Signed distance to the graph's filled shapes and to its curves, in turn,
@@ -79,6 +85,8 @@ export interface FromSolver {
   engine: "gpu" | "cpu";
   /** Set where the run cannot go on. */
   broken?: string;
+  /** Why nothing more can be poured in, if it cannot. */
+  refused?: "full" | "single";
   cost: {
     /** Milliseconds a step. */
     step: number;

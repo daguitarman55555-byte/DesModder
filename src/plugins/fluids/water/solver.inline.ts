@@ -14,6 +14,8 @@ import {
   type ToSolver,
 } from "./messages";
 import { DISC_RADIUS, sceneOf, type Scene } from "./scenes";
+import type { Stuff } from "../liquids";
+import { brush } from "./brush";
 import { SMOOTH } from "./solids.js";
 import { Spray } from "./Spray";
 
@@ -56,8 +58,12 @@ let paddle = false;
 let shapes: Shapes[] = [];
 let drawn = -1;
 
-function pour({ viscosity, gravity }: Runs) {
-  OPTIONS.viscosity = viscosity;
+let liquids: Stuff[] = [];
+let refused: FromSolver["refused"];
+
+function pour({ liquids: all, gravity }: Runs) {
+  liquids = all;
+  OPTIONS.viscosity = liquids[0].viscosity;
   OPTIONS.gy = -gravity;
 }
 const thick = () => OPTIONS.viscosity >= THICK;
@@ -71,6 +77,7 @@ function toGpu() {
     next.addParticle(pos[2 * i], pos[2 * i + 1], vel[2 * i], vel[2 * i + 1]);
   const { solids, obstacle, time } = fluid;
   Object.assign(next, { solids, obstacle, time });
+  next.setLiquids(liquids.slice(0, 1));
   fluid = next;
   engine = "gpu";
   drive = scene.driver?.(fluid);
@@ -90,6 +97,9 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
     h,
     maxParticles: Math.ceil(((scene.width * scene.height) / (h * h)) * 3.3),
   });
+  fluid.setLiquids?.(liquids.slice(0, 1));
+  refused = undefined;
+  strokes = [];
   scene.setup(fluid);
   fluid.setShapes(m.shapes, true);
   shapes = [];
@@ -107,7 +117,7 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
  */
 function moveDisc(dt: number) {
   const o = fluid.obstacle;
-  if (!drag.active) {
+  if (!drag.active || drag.pours !== undefined) {
     if (!paddle) o.active = false;
     return;
   }
@@ -124,8 +134,28 @@ function moveDisc(dt: number) {
   o.y += o.vy * dt;
 }
 
+/** Where the brush has been since last asked, a stroke at a time. */
+let strokes: { pours: number; line: [number, number][]; on: boolean }[] = [];
+function draw({ active, x, y, pours }: Drag) {
+  const last = strokes.at(-1);
+  if (last?.on && !(active && pours === last.pours)) last.on = false;
+  if (!active || pours === undefined) return;
+  if (last?.on) last.line.push([x, y]);
+  else strokes.push({ pours, line: [[x, y]], on: true });
+}
+/** Pours in what is being placed; held still, it goes on pouring. */
+function place() {
+  if (strokes.length === 0) return;
+  for (const { pours, line } of strokes)
+    if (!fluid.kinds) refused = "single";
+    else refused = brush(fluid, pours, line) ? undefined : "full";
+  strokes = strokes.filter(({ on }) => on);
+  for (const stroke of strokes) stroke.line = stroke.line.slice(-1);
+}
+
 function solve(duration: number) {
   const begun = performance.now();
+  place();
   // Through every place Desmos drew the shapes in, each when it is due.
   const end = fluid.time + duration;
   let steps = 0;
@@ -148,7 +178,7 @@ function solve(duration: number) {
     // two's lengths, and after a sliver that was hundreds of times too much.
     const dt = left / Math.ceil(left / fluid.nextDt(left, OPTIONS) - 1e-6);
     moveDisc(dt);
-    drive?.(dt, drag.active);
+    drive?.(dt, drag.active && drag.pours === undefined);
     fluid.step(dt, OPTIONS);
     steps++;
   }
@@ -176,6 +206,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
     run,
     engine,
     broken,
+    refused,
     tank: {
       width: fluid.width,
       height: fluid.height,
@@ -188,6 +219,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
       count,
       pos,
       spray: spray.of(fluid),
+      ...(fluid.mixed && { kinds: fluid.kinds.slice(0, count) }),
       disc: { ...fluid.obstacle },
       ...(news && { solid: solids.hasShape ? solids.both() : null }),
       shapes: solids.reached,
@@ -204,10 +236,14 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
 
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
-  if (m.type === "drag") ({ drag } = m);
-  else if (m.type === "liquid") {
+  if (m.type === "drag") {
+    ({ drag } = m);
+    draw(drag);
+  } else if (m.type === "liquid") {
     pour(m.liquid);
-    if (fluid && thick()) toGpu();
+    if (fluid && (thick() || liquids.length > 1)) toGpu();
+    if (m.whole) fluid?.kinds?.fill(0);
+    fluid?.setLiquids?.(liquids);
   } else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
     start(m);

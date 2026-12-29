@@ -4,7 +4,14 @@
  */
 import type { Calc } from "#globals";
 import { GraphShapes, type Paper } from "./graphShapes";
-import { kinematic, lookOf, type Liquid, type LiquidLook } from "../liquids";
+import {
+  Contents,
+  lookOf,
+  MOST_KINDS,
+  stuffOf,
+  type Liquid,
+  type LiquidLook,
+} from "../liquids";
 import type { FromSolver, Key, Runs, Shapes, Tank, ToSolver } from "./messages";
 import { HeldCurves } from "./HeldCurves";
 import { Player } from "./Player";
@@ -12,7 +19,7 @@ import { SCENES, sceneOf, type SceneId } from "./scenes";
 import { SliderClock, type Ticking } from "./SliderClock";
 // @ts-expect-error The build hands this file over as text; see its first lines.
 import solverCode from "./solver.inline";
-import { WaterView, type Place } from "./WaterView";
+import { WATER, WaterView, type Place } from "./WaterView";
 
 const CANVAS_ID = "dsm-fluids-water-canvas";
 const PAPER = "canvas.dcg-graph-inner";
@@ -28,6 +35,11 @@ const CELL = { normal: 0.01, fine: 0.005 } as const;
 const VIEW_RESTS = 120;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 500;
+const REFUSED = {
+  full: "The tank is full.",
+  single:
+    "More than one liquid runs on the graphics card, by WebGL2, which this browser does not have or has switched off.",
+};
 /** Times a run may be begun again by itself. */
 const TRIES = 2;
 
@@ -86,6 +98,9 @@ export interface WaterHost {
   /** What is in the tank, and how hard it is pulled down, m/s^2. */
   liquid: () => Liquid;
   gravity: () => number;
+  find: (id: string) => Liquid | undefined;
+  /** The liquid a drag places, where it is not to push. */
+  placing: () => Liquid | undefined;
   /** The panel has something new to show. */
   changed: () => void;
   /** Told before water comes onto the paper. */
@@ -130,7 +145,9 @@ export class WaterSession {
   private movedAt = -Infinity;
   private shapedAt = -Infinity;
   private solid: Key["solid"];
-  private look?: { of: Liquid; paint?: LiquidLook };
+  private readonly contents = new Contents();
+  private pours?: number;
+  private look?: { of: Liquid[]; paints: LiquidLook[] };
   /** Whether anything of the graph was sent to stand in the tank. */
   private standing = false;
 
@@ -197,6 +214,7 @@ export class WaterSession {
     this.curves.release();
     this.stand(shapes);
     this.solid = undefined;
+    this.contents.fill(this.host.liquid());
     this.tell({
       type: "start",
       liquid: this.runs,
@@ -231,13 +249,20 @@ export class WaterSession {
   }
 
   private get runs(): Runs {
-    const { liquid, gravity } = this.host;
-    return { viscosity: kinematic(liquid()), gravity: gravity() };
+    return {
+      liquids: this.contents.list.map(stuffOf),
+      gravity: this.host.gravity(),
+    };
   }
   /** Another liquid or gravity, in the tank as it is. */
   pour() {
     if (!this.running) return;
-    this.tell({ type: "liquid", liquid: this.runs });
+    const { contents, host } = this;
+    const liquid = host.liquid();
+    const whole = liquid.id !== contents.list[0]?.id;
+    if (whole) contents.fill(liquid);
+    contents.renew(host.find);
+    this.tell({ type: "liquid", liquid: this.runs, whole });
     this.request();
   }
 
@@ -338,6 +363,8 @@ export class WaterSession {
     }
     this.tank = solved.tank;
     this.engine = solved.engine;
+    if (solved.refused) this.message = REFUSED[solved.refused];
+    else if (Object.values(REFUSED).includes(this.message)) this.message = "";
     const { key } = solved;
     if (key.solid === undefined) key.solid = this.solid;
     else this.solid = key.solid;
@@ -432,14 +459,14 @@ export class WaterSession {
       }
       const inverted = this.host.inverted();
       canvas.style.filter = inverted ? "invert(1)" : "";
-      const liquid = this.host.liquid();
-      if (liquid !== this.look?.of)
+      const { list } = this.contents;
+      if (list !== this.look?.of)
         this.look = {
-          of: liquid,
+          of: list,
           // Water has a way of its own of being drawn.
-          paint: liquid.id === "water" ? undefined : lookOf(liquid),
+          paints: list.map((l) => (l.id === "water" ? WATER : lookOf(l))),
         };
-      view.draw(shown, tank, this.place(tank), inverted, this.look.paint);
+      view.draw(shown, tank, this.place(tank), inverted, this.look.paints);
     }
     this.frameCost += 0.05 * (performance.now() - begun - this.frameCost);
     if (now - this.toldAt > READOUT) {
@@ -581,7 +608,7 @@ export class WaterSession {
   }
 
   private hold(active: boolean, [x, y]: readonly [number, number]) {
-    this.tell({ type: "drag", drag: { active, x, y } });
+    this.tell({ type: "drag", drag: { active, x, y, pours: this.pours } });
   }
 
   private readonly onDown = (e: PointerEvent) => {
@@ -594,11 +621,25 @@ export class WaterSession {
     this.pointer = e.pointerId;
     e.stopPropagation();
     e.preventDefault();
+    this.pours = this.toPlace();
     this.hold(true, at);
     window.addEventListener("pointermove", this.onMove, true);
     window.addEventListener("pointerup", this.onUp, true);
     window.addEventListener("pointercancel", this.onUp, true);
   };
+  /** The number of the liquid a press is to place, which the solver hears of. */
+  private toPlace() {
+    const { contents, host } = this;
+    const liquid = host.placing();
+    if (!liquid) return undefined;
+    const before = contents.list;
+    const number = contents.add(liquid);
+    if (number === undefined)
+      this.message = `A tank holds ${MOST_KINDS} liquids at once. Restart to begin with others.`;
+    else if (contents.list !== before)
+      this.tell({ type: "liquid", liquid: this.runs, whole: false });
+    return number;
+  }
   /** The mouse and touch events that follow a press of ours. */
   private readonly onOther = (e: Event) => {
     if (this.pointer === undefined) return;
@@ -626,7 +667,8 @@ export class WaterSession {
   }
   private readonly onHover = (e: PointerEvent) => {
     if (this.pointer !== undefined || !this.parent) return;
-    this.parent.style.cursor =
-      this.playing && this.inside(this.at(e)) ? "grab" : "";
+    const over = this.playing && this.inside(this.at(e));
+    const cursor = this.host.placing() ? "copy" : "grab";
+    this.parent.style.cursor = over ? cursor : "";
   };
 }

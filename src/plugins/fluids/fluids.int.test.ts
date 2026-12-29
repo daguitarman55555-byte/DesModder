@@ -347,6 +347,105 @@ testWithPage(
   60000
 );
 
+testWithPage(
+  "Fluids: liquids are placed by dragging, and the light one ends on top",
+  async (driver) => {
+    await driver.page.setViewport({ width: 1280, height: 800 });
+    await driver.enablePlugin("fluids");
+    await driver.assertSelectorEventually(BUTTON);
+    await driver.click(BUTTON);
+    // Where it fits, and not where the test before left it.
+    await driver.evaluate(() =>
+      (DSM.fluids!.water as any).set({ place: undefined })
+    );
+    await driver.click(chip("rest"));
+    await waterReaches(driver, 0.05);
+    const before = await water(driver);
+    await driver.click(chip("place"));
+    /** Drags across a part of the tank, in metres of it. */
+    const drag = async (from: [number, number], to: [number, number]) => {
+      const pixels = await driver.evaluate(
+        (points) => {
+          const { place } = DSM.fluids!.water.config;
+          const box = document
+            .querySelector("#dsm-fluids-water-canvas")!
+            .getBoundingClientRect();
+          const { left, right, bottom, top } =
+            Calc.graphpaperBounds.mathCoordinates;
+          return points.map(([x, y]) => [
+            box.left +
+              ((place!.x + x * place!.metre - left) / (right - left)) *
+                box.width,
+            box.top +
+              ((top - place!.y - y * place!.metre) / (top - bottom)) *
+                box.height,
+          ]);
+        },
+        [from, to]
+      );
+      const { mouse } = driver.page;
+      await mouse.move(pixels[0][0], pixels[0][1]);
+      await mouse.down();
+      await mouse.move(pixels[1][0], pixels[1][1], { steps: 20 });
+      await mouse.up();
+    };
+    const kinds = async () =>
+      await driver.evaluate(() => {
+        const { to } = (DSM.fluids!.water as any).player.shown;
+        const all = [0, 0, 0].map(() => ({ count: 0, height: 0 }));
+        for (let i = 0; i < to.count; i++) {
+          const kind = all[to.kinds?.[i] ?? 0];
+          kind.count++;
+          kind.height += to.pos[2 * i + 1];
+        }
+        return all.map(({ count, height }) => ({
+          count,
+          height: height / count,
+        }));
+      });
+    const holds = async (kind: number) =>
+      await driver.waitForFunction(
+        (k) => (DSM.fluids!.water as any).player.shown.to.kinds?.includes(k),
+        { timeout: 30000 },
+        kind
+      );
+    // Oil at the bottom, in water's place; mercury into the air over it.
+    await driver.click(chip("oliveOil"));
+    await drag([0.3, 0.1], [0.6, 0.1]);
+    await holds(1);
+    await driver.click(chip("mercury"));
+    await drag([0.7, 0.4], [0.8, 0.4]);
+    await holds(2);
+    const { time } = await water(driver);
+    await waterReaches(driver, time + 1);
+    const [still, oil, mercury] = await kinds();
+    expect(oil.count).toBeGreaterThan(300);
+    expect(mercury.count).toBeGreaterThan(200);
+    expect(still.count).toBeLessThan(before.count);
+    expect(still.count + oil.count + mercury.count).toBeGreaterThan(
+      before.count
+    );
+    expect(oil.height).toBeGreaterThan(still.height);
+    expect(mercury.height).toBeLessThan(still.height);
+    const after = await water(driver);
+    expect(after.finite).toBe(true);
+    expect(after.message).toBe("");
+    expect(after.disc?.active).toBe(false);
+
+    // Another liquid to fill it with, and there is only that one.
+    await driver.click(chip("push"));
+    await driver.click(chip("honey"));
+    await driver.waitForFunction(
+      () => !(DSM.fluids!.water as any).player.shown.to.kinds
+    );
+    await driver.click(chip("water"));
+    await driver.evaluate(() => DSM.fluids!.water.stop());
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);
+
 testWithPageAndOpts(
   "Fluids: in 3D a surface holds the water and pushes it",
   { path: "/3d", timeout: 60000 },

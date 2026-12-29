@@ -20,6 +20,30 @@ import type { Shown } from "./Player";
 import type { Key, Tank } from "./messages";
 
 const RAYS = 768;
+/** Water itself: drawn a little differently, by `look` in the last shader. */
+export const WATER: LiquidLook & { water: true } = {
+  drink: [0.95, 0.3, 0.2],
+  glow: [0.02, 0.3, 0.6],
+  bend: 1.333,
+  froth: 1,
+  metal: false,
+  water: true,
+};
+type Paint = LiquidLook & { water?: boolean };
+/** The most liquids at once, as in the shader below. */
+const KINDS = 8;
+/** A liquid in three lots of four, which mix by how much there is of each. */
+const inked = (paint: Paint) => [
+  ...paint.drink,
+  1,
+  // What a metre of it gives back: so the stronger colour shows in a mixture.
+  ...paint.glow.map((c, i) => c * paint.drink[i]),
+  paint.metal ? 1 : 0,
+  paint.bend,
+  paint.froth,
+  paint.water ? 0 : 1,
+  0,
+];
 /** Which way the sunlight falls. */
 const SUN = [0.28, -1];
 
@@ -96,6 +120,34 @@ void main() {
   if (w <= 0.) discard;
   o = vec4(w, k(d, uThin) * uNorm.y * vFoam.y, w * vFoam.x, 1.);
 }`;
+// Several liquids: the same particles again, each with its own colours. They
+// spread less than the surface does, so that where two meet stays clear.
+const VS_TINT = `#version 300 es
+layout(location = 0) in vec2 aFrom;
+layout(location = 1) in vec2 aTo;
+layout(location = 3) in float aKind;
+uniform vec2 uGrid; uniform float uS, uWide, uMix;
+uniform vec4 uInk[${3 * KINDS}];
+uniform int uPart;
+flat out vec2 vAt; flat out vec4 vInk;
+void main() {
+  vAt = mix(aFrom, aTo, uMix) / uS;
+  vInk = uInk[3 * int(aKind) + uPart];
+  gl_Position = vec4(vAt / uGrid * 2. - 1., 0., 1.);
+  gl_PointSize = 2. * ceil(uWide / uS) + 2.;
+}`;
+const FS_TINT = `#version 300 es
+precision highp float;
+flat in vec2 vAt; flat in vec4 vInk;
+out vec4 o;
+uniform float uS, uWide;
+void main() {
+  vec2 d = (gl_FragCoord.xy - vAt) * uS / uWide;
+  float w = max(1. - dot(d, d), 0.);
+  w *= w * w;
+  if (w <= 0.) discard;
+  o = w * vInk;
+}`;
 // One texel a ray: where it meets the water, and its direction below.
 const FS_RAYS = `${HEAD}
 uniform vec2 uSun;
@@ -157,9 +209,21 @@ uniform sampler2D uPaper; // Desmos's canvas
 uniform vec4 uPlace;      // the tank on it: a corner, and its size a metre
 uniform float uInvert;
 uniform vec2 uSun;
-uniform vec4 uDrink; // what a metre of it takes of the light; w: not water
-uniform vec4 uGlow;  // the colour it has of its own; w: a metal
-uniform vec2 uKind;  // how it bends light, and how it froths
+uniform vec4 uInkA, uInkB, uInkC; // the one liquid, or several by place
+uniform sampler2D uTintA, uTintB, uTintC;
+uniform float uSeveral;
+vec4 uDrink; // what a metre of it takes of the light; w: not water
+vec4 uGlow;  // the colour it has of its own; w: a metal
+vec2 uKind;  // how it bends light, and how it froths
+void liquidAt(vec2 p) {
+  vec4 a = uInkA, b = uInkB, c = uInkC;
+  if (uSeveral > 0.) {
+    vec2 at = p / uS / uGrid;
+    vec4 t = texture(uTintA, at);
+    if (t.w > 1e-3) { a = t / t.w; b = texture(uTintB, at) / t.w; c = texture(uTintC, at) / t.w; }
+  }
+  uDrink = vec4(a.rgb, c.z); uGlow = vec4(b.rgb / a.rgb, b.w); uKind = c.xy;
+}
 // The graph behind the tank: the paper is white, or black where the user has
 // inverted it, and Desmos's own canvas lies on it.
 vec3 behind(vec2 p) {
@@ -218,6 +282,7 @@ vec4 look(vec2 p) {
   float g = max(length(vec2(dFdx(w), dFdy(w))), 1e-4);
   float inside = clamp((w - 0.5) / g + 0.5, 0., 1.);
   if (inside <= 0.) return vec4(0.); // air: the graph itself shows
+  liquidAt(p);
   // How far inside the surface, in cells: flat faces read 0.5 at the surface.
   float deep = clamp((w - 0.5) / max(length(s) * uH, 0.15), 0., 4.);
   float bend = exp(-1.4 * deep);
@@ -226,7 +291,7 @@ vec4 look(vec2 p) {
   float above = 0.;
   for (int k = 1; k <= 12; k++) above += smoothstep(0.3, 0.7, level(p + vec2(0., 0.035 * float(k)))) * 0.035;
   float path = 0.32 + 0.9 * above;
-  vec3 keep = exp(-(uDrink.w > 0. ? uDrink.rgb : vec3(0.95, 0.30, 0.20)) * path);
+  vec3 keep = exp(-uDrink.rgb * path);
   vec3 c = back * keep;
   // Clear water hardly shows a beam from the side: only the floor gets it whole.
   float sun = mix(1., min(texture(uLight, uv).r, 3.), 0.045);
@@ -246,11 +311,12 @@ vec4 look(vec2 p) {
     sun *= mix(0.88, 1., clear);
   }
   c *= 0.74 + 0.30 * min(sun, 3.);
+  vec3 own = uGlow.rgb * (1. - keep) * (0.86 + 0.1 * min(sun, 2.5)) * mix(1., 0.75, uInvert);
+  c += mix(vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5)), own, max(uDrink.w, uSeveral));
   if (uGlow.w > 0.) { // a metal shows the room before it, brighter above
     float up = 0.5 + 0.5 * sin(5. * uv.y + 2.2 * uv.x + 0.4 * sin(7. * uv.x));
-    c = uGlow.rgb * mix(0.62, 1., up);
-  } else if (uDrink.w > 0.) c += uGlow.rgb * (1. - keep) * (0.86 + 0.1 * min(sun, 2.5)) * mix(1., 0.75, uInvert);
-  else c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));
+    c = mix(c, uGlow.rgb * mix(0.62, 1., up), uGlow.w);
+  }
   // On black paper there is nothing behind for the water to take light from:
   // what is seen is the light it scatters itself, more of it near the top.
   c += (1. - uDrink.w) * uInvert * vec3(0.015, 0.150, 0.215) * (0.55 + 0.45 * exp(-3. * above)) * min(sun, 1.5);
@@ -309,11 +375,13 @@ type Values = Record<string, number | readonly number[]>;
 
 export class WaterView {
   private readonly splat: Program;
+  private readonly tint: Program;
   private readonly rays: Program;
   private readonly light: Program;
   private readonly blur: Program;
   private readonly view: Program;
   private readonly field = this.target();
+  private readonly tints = [this.target(), this.target(), this.target()];
   private readonly fan = this.target();
   private readonly lit = this.target();
   private readonly litTmp = this.target();
@@ -322,7 +390,7 @@ export class WaterView {
   private readonly solidNow: Key["solid"][] = [undefined, undefined];
   private readonly empty = this.gl.createVertexArray();
   private readonly points = this.gl.createVertexArray();
-  private readonly buffers = [0, 1, 2].map(() => this.gl.createBuffer());
+  private readonly buffers = [0, 1, 2, 3].map(() => this.gl.createBuffer());
   private from?: Key;
   private to?: Key;
 
@@ -333,6 +401,7 @@ export class WaterView {
     )
       throw new Error("This computer's graphics card cannot draw the water.");
     this.splat = this.link(VS_SPLAT, FS_SPLAT);
+    this.tint = this.link(VS_TINT, FS_TINT);
     this.rays = this.link(VS_FULL, FS_RAYS);
     this.light = this.link(VS_LIGHT, FS_LIGHT);
     this.blur = this.link(VS_FULL, FS_BLUR);
@@ -387,7 +456,7 @@ export class WaterView {
     tank: Tank,
     place: Place,
     inverted: boolean,
-    liquid?: LiquidLook
+    paints: readonly Paint[]
   ) {
     const { gl } = this;
     this.send(shown);
@@ -452,6 +521,25 @@ export class WaterView {
     });
     gl.bindVertexArray(this.points);
     gl.drawArrays(gl.POINTS, 0, to.count);
+    const several = to.kinds !== undefined && paints.length > 1;
+    if (several) {
+      const uInk = paints.slice(0, KINDS).flatMap(inked);
+      // One after another: added up in all three at once, squares of the
+      // second came out two or three times too strong (ANGLE on Direct3D 11).
+      for (const [uPart, target] of this.tints.entries()) {
+        this.size(target, this.field.width, this.field.height);
+        this.into(target);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.use(this.tint, {
+          ...shared,
+          uWide: [1.4 * tank.h],
+          uMix: [mix],
+          "uInk[0]": uInk,
+          uPart,
+        });
+        gl.drawArrays(gl.POINTS, 0, to.count);
+      }
+    }
 
     gl.bindVertexArray(this.empty);
     gl.disable(gl.BLEND);
@@ -474,7 +562,10 @@ export class WaterView {
     this.bind(0, this.field.texture);
     this.bind(1, this.lit.texture);
     this.bind(2, this.paper);
+    for (const [i, { texture }] of this.tints.entries())
+      this.bind(5 + i, several ? texture : this.field.texture);
     const { drawingBufferWidth: w, drawingBufferHeight: h } = gl;
+    const ink = inked(paints[0] ?? WATER);
     this.use(this.view, {
       ...shared,
       uField: 0,
@@ -487,9 +578,13 @@ export class WaterView {
         place.height / h / tank.height,
       ],
       uInvert: [inverted ? 1 : 0],
-      uDrink: liquid ? [...liquid.drink, 1] : [0, 0, 0, 0],
-      uGlow: liquid ? [...liquid.glow, liquid.metal ? 1 : 0] : [0, 0, 0, 0],
-      uKind: liquid ? [liquid.bend, liquid.froth] : [1.333, 1],
+      uInkA: ink.slice(0, 4),
+      uInkB: ink.slice(4, 8),
+      uInkC: ink.slice(8, 12),
+      uTintA: 5,
+      uTintB: 6,
+      uTintC: 7,
+      uSeveral: [several ? 1 : 0],
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
@@ -537,6 +632,12 @@ export class WaterView {
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
     }
+    if (to.kinds) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[3]);
+      gl.bufferData(gl.ARRAY_BUFFER, to.kinds, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 1, gl.UNSIGNED_BYTE, false, 0, 0);
+    } else gl.disableVertexAttribArray(3);
     gl.bindVertexArray(null);
   }
 

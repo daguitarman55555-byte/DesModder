@@ -81,6 +81,8 @@ export class Solids {
     /** Open share of what the particles around spread over a cell. */
     this.open = field().fill(1);
     this.active = false;
+    /** Whether faces are to be told of with nothing in the tank too. */
+    this.always = false;
     this.version = 0;
     this.walls();
   }
@@ -197,11 +199,13 @@ export class Solids {
       this.advance(dt);
       moved = true;
     }
-    if (disc.active || this.hadDisc) moved = true;
+    if (disc.active || this.hadDisc || this.always !== this.hadAlways)
+      moved = true;
+    this.hadAlways = this.always;
     this.hadDisc = disc.active;
     if (!moved) return;
     this.version++;
-    const active = disc.active || this.hasShape;
+    const active = disc.active || this.hasShape || this.always;
     if (!active) {
       if (this.active) this.walls();
       this.active = false;

@@ -1,9 +1,12 @@
 import {
   chosenLiquid,
+  Contents,
   gravityOf,
   kinematic,
   LIQUIDS,
   lookOf,
+  MOST_KINDS,
+  placedLiquid,
   readLiquidConfig,
   within,
 } from "./liquids";
@@ -52,4 +55,31 @@ test("a liquid takes least of its own colour from the light", () => {
     expect(drink[most]).toBe(Math.min(...drink));
     expect(drink.every((d) => d > 0)).toBe(true);
   }
+});
+
+test("what is placed is remembered apart from what fills the tank", () => {
+  const config = readLiquidConfig('{"drag":"place","placed":"lava"}');
+  expect(chosenLiquid(config).id).toBe("water");
+  expect(placedLiquid(config).id).toBe("lava");
+  expect(readLiquidConfig('{"drag":"?","placed":"?"}')).toMatchObject({
+    drag: "push",
+    placed: "honey",
+  });
+});
+
+test("a tank numbers its liquids, and holds only so many", () => {
+  const contents = new Contents();
+  contents.fill(LIQUIDS[0]);
+  const { list } = contents;
+  expect(contents.add(LIQUIDS[0])).toBe(0);
+  expect(contents.list).toBe(list);
+  expect(contents.add(LIQUIDS[1])).toBe(1);
+  const own = (id: string) => ({ ...LIQUIDS[0], id });
+  for (let i = 2; i < MOST_KINDS; i++) contents.add(own(`own${i}`));
+  expect(contents.add(own("one more"))).toBeUndefined();
+  // One that is changed changes in the tank; one thrown away stays in it.
+  const thinner = { ...LIQUIDS[1], viscosity: 0.5 };
+  contents.renew((id) => (id === thinner.id ? thinner : undefined));
+  expect(contents.list[1].viscosity).toBe(0.5);
+  expect(contents.list[2].id).toBe("own2");
 });

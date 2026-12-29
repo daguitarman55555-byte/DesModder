@@ -11,7 +11,6 @@ import {
 } from "#components";
 import { format } from "#i18n";
 import {
-  chosenLiquid,
   GRAVITIES,
   LIQUIDS,
   within,
@@ -106,7 +105,7 @@ function waterTab(fluids: Fluids) {
       <p class="dsm-fluids-hint dsm-fluids-about">
         {() =>
           water.running
-            ? `${sceneOf(config().scene).about} Drag in the tank to push the water.`
+            ? sceneOf(config().scene).about
             : "Pick a scene to fill the tank. It stands on your graph, and the water bends what is behind it."
         }
       </p>
@@ -302,15 +301,31 @@ const MEASURES: readonly { key: Measure; label: string; step: number }[] = [
 ];
 
 function liquidPart(fluids: Fluids) {
-  const liquid = () => chosenLiquid(fluids.liquids);
+  const liquid = () => fluids.atHand;
   const own = () => fluids.liquids.custom.some(({ id }) => id === liquid().id);
   return (
     <div class="dsm-fluids-liquid">
       {chips(
+        "Drag in the tank to",
+        () => fluids.liquids.drag,
+        [
+          { value: "push", label: "Push" },
+          { value: "place", label: "Place a liquid" },
+        ],
+        (drag) => fluids.setLiquids({ drag })
+      )}
+      <p class="dsm-fluids-hint">
+        {() =>
+          fluids.placing
+            ? "Drag in the tank to pour this one in beside what is there. Heavy ones sink and light ones float. Oil, mercury and lava keep apart from water; the others mix."
+            : "This one fills the whole tank."
+        }
+      </p>
+      {chips(
         "Liquid",
         () => liquid().id,
         LIQUIDS.map(({ id, name }) => ({ value: id, label: name })),
-        (chosen) => fluids.setLiquids({ chosen })
+        (id) => fluids.take(id)
       )}
       <div class="dsm-fluids-chip-row dsm-fluids-own">
         <For each={() => fluids.liquids.custom} key={({ id }: Liquid) => id}>
@@ -323,7 +338,7 @@ function liquidPart(fluids: Fluids) {
                 "dsm-fluids-chip": true,
                 "dsm-fluids-chip-selected": liquid().id === getOwn().id,
               })}
-              onTap={() => fluids.setLiquids({ chosen: getOwn().id })}
+              onTap={() => fluids.take(getOwn().id)}
             >
               {() => getOwn().name}
             </span>
@@ -392,6 +407,19 @@ function liquidPart(fluids: Fluids) {
                 />
               </label>
             ))}
+            <label>
+              Mixes with water
+              <input
+                type="checkbox"
+                data-key="mixes"
+                checked={() => liquid().apart !== true}
+                onChange={(e: Event) =>
+                  fluids.changeLiquid(liquid().id, {
+                    apart: !(e.target as HTMLInputElement).checked,
+                  })
+                }
+              />
+            </label>
             <Button
               color="light-gray"
               class="dsm-fluids-drop-liquid"

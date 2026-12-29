@@ -3,7 +3,9 @@ import { PluginController } from "../PluginController";
 import { FluidsPanelFunc } from "./components/FluidsPanel";
 import {
   chosenLiquid,
+  findLiquid,
   gravityOf,
+  placedLiquid,
   readLiquidConfig,
   type Liquid,
   type LiquidConfig,
@@ -87,6 +89,8 @@ export default class Fluids extends PluginController<Settings> {
       },
       liquid: () => chosenLiquid(this.liquids),
       gravity: () => gravityOf(this.liquids),
+      find: (id) => findLiquid(this.liquids, id),
+      placing: () => this.placing,
       flat: () => !this.cc.is3dProduct(),
       // One fluid on the paper at a time.
       starting: () => {
@@ -140,14 +144,28 @@ export default class Fluids extends PluginController<Settings> {
     this.deep?.pour();
     this.util.tick();
   }
+  /** What dragging in the tank places; nothing where it pushes. */
+  get placing() {
+    return this.liquids.drag === "place"
+      ? placedLiquid(this.liquids)
+      : undefined;
+  }
+  /** The liquid the panel is about: to place, or to fill the tank with. */
+  get atHand() {
+    return this.placing ?? chosenLiquid(this.liquids);
+  }
+  take(id: string) {
+    this.setLiquids(this.placing ? { placed: id } : { chosen: id });
+  }
   /** A liquid of the user's own, which begins as the one there now. */
   newLiquid() {
     const { custom } = this.liquids;
-    const from = chosenLiquid(this.liquids);
+    const from = this.atHand;
     const numbers = custom.map(({ id }) => Number(id.slice(3)) || 0);
     const n = Math.max(0, ...numbers) + 1;
     const liquid = { ...from, id: `own${n}`, name: `My liquid ${n}` };
-    this.setLiquids({ custom: [...custom, liquid], chosen: liquid.id });
+    this.setLiquids({ custom: [...custom, liquid] });
+    this.take(liquid.id);
   }
   changeLiquid(id: string, changes: Partial<Liquid>) {
     this.setLiquids({
@@ -157,9 +175,11 @@ export default class Fluids extends PluginController<Settings> {
     });
   }
   dropLiquid(id: string) {
+    const { chosen, placed, custom } = this.liquids;
     this.setLiquids({
-      custom: this.liquids.custom.filter((liquid) => liquid.id !== id),
-      chosen: "water",
+      custom: custom.filter((liquid) => liquid.id !== id),
+      chosen: chosen === id ? "water" : chosen,
+      placed: placed === id ? "honey" : placed,
     });
   }
 

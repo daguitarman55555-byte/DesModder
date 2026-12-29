@@ -36,6 +36,10 @@ const FLUID = 0;
 const AIR = 1;
 const SOLID = 2;
 const MOST_ROUNDS = 40;
+/** What liquids weigh is counted in this, kg/m^3. */
+const UNIT = 1000;
+/** Liquids that do not mix part in drops this wide, metres. */
+const DROP = 0.003;
 
 const COMMON = `#version 300 es
 precision highp float;
@@ -142,6 +146,13 @@ float nearer(float here, ivec2 c, int a) {
   return there <= 0. ? 1. / max(here / (here - there), 0.1) : 1.;
 }
 float beside(float here, ivec2 c, int a) { return inTank(c) ? nearer(here, c, a) : 2.; }
+// What a cell weighs, if there is a pull across it: if it is liquid.
+#ifdef MIXED
+uniform sampler2D mixT;
+float mass(ivec2 c, float pull) { return pull > 0. ? texelFetch(mixT, c, 0).x : 0.; }
+#else
+float mass(ivec2 c, float pull) { return float(pull > 0.); }
+#endif
 `;
 
 // ------------------------------------------------------------ programs
@@ -156,6 +167,10 @@ uniform int block, np;
 flat out vec4 pv;
 flat out vec4 af;
 flat out ivec2 occ;
+#ifdef MIXED
+uniform sampler2D kindT;
+flat out vec4 kind;
+#endif
 void main() {
   // Interleaved order: neighbours in the seeding are far apart in the draw,
   // so additions to one cell do not queue behind each other.
@@ -164,6 +179,9 @@ void main() {
   ivec2 t = ivec2(id % ${PW}, id / ${PW});
   vec4 p = texelFetch(P0, t, 0);
   af = texelFetch(P1, t, 0) * apic;
+#ifdef MIXED
+  kind = texelFetch(kindT, t, 0);
+#endif
   float x = clamp(p.x, h, float(N.x - 1) * h);
   float y = clamp(p.y, h, float(N.y - 1) * h);
   pv = vec4(x, y, p.zw);
@@ -179,6 +197,13 @@ flat in ivec2 occ;
 layout(location = 0) out vec4 oU;
 layout(location = 1) out vec4 oV;
 layout(location = 2) out vec4 oC;
+// Of several liquids, what goes to the grid is momentum over mass.
+#ifdef MIXED
+flat in vec4 kind;
+#define HEAVY kind.x
+#else
+#define HEAVY 1.
+#endif
 float w1(int X, int a, int b, float t) { return (X == a ? 1. - t : 0.) + (X == b ? t : 0.); }
 void main() {
   ivec2 X = ivec2(gl_FragCoord.xy);
@@ -190,7 +215,7 @@ void main() {
     float ty = (y - hh - float(y0) * h) / h;
     float w = w1(X.x, x0, min(x0 + 1, N.x - 2), tx) * w1(X.y, y0, min(y0 + 1, N.y - 2), ty);
     float val = pv.z + af.x * (float(X.x) * h - x) + af.y * (float(X.y) * h + hh - y);
-    oU = vec4(w * val, w, 0., 0.);
+    oU = vec4(w * val, w, 0., 0.) * HEAVY;
   }
   {
     int x0 = min(int(floor((x - hh) / h)), N.x - 2);
@@ -199,7 +224,7 @@ void main() {
     float ty = (y - float(y0) * h) / h;
     float w = w1(X.x, x0, min(x0 + 1, N.x - 2), tx) * w1(X.y, y0, min(y0 + 1, N.y - 2), ty);
     float val = pv.w + af.z * (float(X.x) * h + hh - x) + af.w * (float(X.y) * h - y);
-    oV = vec4(w * val, w, 0., 0.);
+    oV = vec4(w * val, w, 0., 0.) * HEAVY;
   }
   {
     int x0 = int(floor((x - hh) / h));
@@ -208,6 +233,10 @@ void main() {
     float ty = (y - hh - float(y0) * h) / h;
     float w = w1(X.x, x0, min(x0 + 1, N.x - 2), tx) * w1(X.y, y0, min(y0 + 1, N.y - 2), ty);
     oC = vec4(w, X == occ ? 1. : 0., 0., 0.);
+#ifdef MIXED
+    oC.zw = w * kind.xy;
+    oV.z = w * kind.z;
+#endif
   }
 }`,
   },
@@ -251,6 +280,53 @@ void main() {
 #endif
   }
   oCell = vec4(sc ? SOLID : ac.g > 0. ? FLUID : AIR, dens, 0., 0.);
+}`,
+  },
+
+  // Several liquids: what a cell holds of them weighs so much (over UNIT), is so
+  // thick (viscosity over UNIT; thicknesses mix by their logarithms) and is of
+  // such a sort (see \`liquids\`). A cell with next to none asks round it.
+  blend: {
+    fs: `${COMMON}
+uniform sampler2D accV, accC;
+out vec4 o;
+vec4 held(ivec2 c) {
+  vec4 sum = vec4(0.);
+  if (!inTank(c)) return sum;
+  int x0 = c.x == 1 ? -1 : 0, x1 = c.x == N.x - 2 ? 1 : 0;
+  int y0 = c.y == 1 ? -1 : 0, y1 = c.y == N.y - 2 ? 1 : 0;
+  for (int i = x0; i <= x1; i++)
+    for (int j = y0; j <= y1; j++) {
+      ivec2 q = c + ivec2(i, j);
+      sum += vec4(texelFetch(accC, q, 0).rba, texelFetch(accV, q, 0).b);
+    }
+  return sum;
+}
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  vec4 m = held(c);
+  if (m.x < 0.05)
+    for (int k = 0; k < 9; k++) m += held(c + ivec2(k % 3, k / 3) - 1);
+  o = m.x > 1e-4 ? vec4(m.y, m.z, m.w, 0.) / m.x : vec4(1., -14., 1., 0.);
+  o.y = exp(o.y);
+}`,
+  },
+
+  // How much a push gives the liquid at a face: one over what it weighs there,
+  // the mean of the two sides, or of the one with liquid. With the open share.
+  weigh: {
+    fs: `${COMMON}${CELL}
+uniform sampler2D mixT;
+out vec4 o;
+float heavy(ivec2 c) { return texelFetch(mixT, c, 0).x; }
+float gives(ivec2 c, ivec2 a) {
+  bool here = typeAt(c) == FLUID, there = typeAt(a) == FLUID;
+  return here && there ? 2. / (heavy(c) + heavy(a)) : here ? 1. / heavy(c) : there ? 1. / heavy(a) : 1.;
+}
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  vec2 g = vec2(gives(c, c - E1), gives(c, c - E2));
+  o = vec4(wAt(c) * g, g);
 }`,
   },
 
@@ -587,6 +663,9 @@ void main() {
   project: {
     fs: `${COMMON}${CELL}
 uniform sampler2D vel0, qT;
+#ifdef MIXED
+uniform sampler2D heavyT;
+#endif
 out vec4 o;
 float Q(ivec2 c) { return inGrid(c) ? texelFetch(qT, c, 0).r : 0.; }
 float across(ivec2 c, ivec2 a) {
@@ -605,9 +684,12 @@ void main() {
 #ifdef SHAPES
   // flip.js markGood and extrapolateVelocity: known are the liquid's open
   // faces and the tank's own; solids get the water's.
-  vec2 w = wAt(c);
-  if (w.x > 0.) u += across(c, c - E1);
-  if (w.y > 0.) v += across(c, c - E2);
+  vec2 w = wAt(c), gives = vec2(1.);
+#ifdef MIXED
+  gives = texelFetch(heavyT, c, 0).zw;
+#endif
+  if (w.x > 0.) u += gives.x * across(c, c - E1);
+  if (w.y > 0.) v += gives.y * across(c, c - E2);
   u = clamp(u, -${SPURT.toFixed(1)}, ${SPURT.toFixed(1)});
   v = clamp(v, -${SPURT.toFixed(1)}, ${SPURT.toFixed(1)});
   bvec2 good = bvec2(w.x > 0. && (t == FLUID || typeAt(c - E1) == FLUID), w.y > 0. && (t == FLUID || typeAt(c - E2) == FLUID));
@@ -654,11 +736,25 @@ void main() {
     fs: `${COMMON}${CELL}${STIR}
 uniform float k;
 out vec4 o;
-float across(ivec2 c) { return typeAt(c) == FLUID ? 2. * k : 0.; }
+#ifdef MIXED
+float thick(ivec2 c) { return texelFetch(mixT, c, 0).y; }
+#endif
+float across(ivec2 c) {
+#ifdef MIXED
+  return typeAt(c) == FLUID ? 2. * k * thick(c) : 0.;
+#endif
+  return typeAt(c) == FLUID ? 2. * k : 0.;
+}
 float round_(ivec2 c) {
   vec4 t = vec4(typeAt(c), typeAt(c - E1), typeAt(c - E2), typeAt(c - E1 - E2));
-  if (all(notEqual(t, vec4(FLUID)))) return 0.;
-  return k * (4. - dot(vec4(equal(t, vec4(AIR))), vec4(1.))) / 4.;
+  vec4 wet = vec4(equal(t, vec4(FLUID)));
+  float many = dot(wet, vec4(1.));
+  if (many == 0.) return 0.;
+  float all_ = k * (4. - dot(vec4(equal(t, vec4(AIR))), vec4(1.))) / 4.;
+#ifdef MIXED // one on another they slide as the thinnest lets them
+  all_ *= many / dot(wet, 1. / vec4(thick(c), thick(c - E1), thick(c - E2), thick(c - E1 - E2)));
+#endif
+  return all_;
 }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
@@ -671,7 +767,7 @@ void main() {
     if (!inTank(c - back) || here <= 0.) continue;
     vec2 w = vec2(o.x, across(c - back)), s = vec2(o.y, round_(c + side));
     if (s.x + s.y == 0.) continue;
-    all_[a] = 0.5 * (float(w.x > 0.) + float(w.y > 0.))
+    all_[a] = 0.5 * (mass(c, w.x) + mass(c - back, w.y))
       + w.x * nearer(here, c + back, a) + w.y * nearer(here, c - back, a)
       + s.x * beside(here, c - side, a) + s.y * beside(here, c + side, a);
   }
@@ -693,9 +789,9 @@ void main() {
     ivec2 back = a == 0 ? E1 : E2, side = a == 0 ? E2 : E1;
     vec4 x = texelFetch(X, c, 0);
     float here = x[2 + a], wb = texelFetch(W, c - back, 0).x, st = texelFetch(W, c + side, 0).y;
-    float mass = 0.5 * (float(w.x > 0.) + float(wb > 0.));
+    float own = 0.5 * (mass(c, w.x) + mass(c - back, wb));
     #define AT(q, b) texelFetch(X, q, 0)[b]
-    left[a] = (mass - w[2 + a]) * x[a]
+    left[a] = (own - w[2 + a]) * x[a]
       + w.x * nearer(here, c + back, a) * AT(c + back, a)
       + wb * nearer(here, c - back, a) * AT(c - back, a)
       + w.y * (beside(here, c - side, a) * AT(c - side, a) - x[1 - a] + AT(c - back, 1 - a))
@@ -820,6 +916,27 @@ uniform sampler2D P0, F, velX;
 uniform float dt, gridAdvect, hasField;
 uniform vec2 g;
 out vec4 o;
+#ifdef MIXED
+uniform sampler2D kindT, mixT;
+// Stirred up, liquids that do not mix part again: a particle goes through the
+// rest as a drop would, by how much heavier than all about it its sort is. The
+// slips of a cell's particles add up to nought. Not where they lie in order.
+vec2 part(vec2 p) {
+  float pull = length(g);
+  if (pull == 0.) return vec2(0.);
+  ivec2 c = clamp(ivec2(p / h), ivec2(1), N - 2);
+  vec4 m = texelFetch(mixT, c, 0);
+  float over = texelFetch(kindT, ivec2(gl_FragCoord.xy), 0).z - m.z;
+  // (Nought all through: not a step has been taken with them yet.)
+  if (m.x == 0. || abs(over) < 0.01 * m.z) return vec2(0.);
+  vec2 down = g / pull;
+  ivec2 e = ivec2(round(down * 1.4 / max(abs(down.x) + abs(down.y), 1.)));
+  float order = texelFetch(mixT, clamp(c + e, ivec2(1), N - 2), 0).z - texelFetch(mixT, clamp(c - e, ivec2(1), N - 2), 0).z;
+  float a = pull * abs(over) / m.x, d = ${DROP};
+  float slow = a * d * d / (18. * m.y / m.x), fast = sqrt(2.7 * a * d);
+  return sign(over) * down * slow * fast / (slow + fast) * (1. - smoothstep(0.1, 0.7, order / abs(over)));
+}
+#endif
 float face(ivec2 c, int k) { return texelFetch(velX, c, 0)[k]; }
 float sampleKnown(int k, vec2 p, float fallback) {
   float dx = k == 0 ? 0. : 0.5 * h, dy = k == 0 ? 0.5 * h : 0.;
@@ -850,6 +967,9 @@ void main() {
       else {
         vec2 m = x + 0.5 * dt * vec2(sampleKnown(0, x, v.x), sampleKnown(1, x, v.y));
         x += dt * vec2(sampleKnown(0, m, v.x), sampleKnown(1, m, v.y));
+#ifdef MIXED
+        x += dt * part(p.xy);
+#endif
       }
     }
     v += dt * g;
@@ -924,7 +1044,13 @@ void main() {
   g2p: {
     fs: `${COMMON}${CELL}${PARTICLE}${SOLIDS}
 uniform sampler2D P0, P1, F, velX, vel0;
-uniform float flipRatio, apic, friction, dt, nu;
+uniform float flipRatio, apic, friction, dt;
+#ifdef MIXED
+uniform sampler2D kindT;
+float nu;
+#else
+uniform float nu;
+#endif
 layout(location = 0) out vec4 oP;
 layout(location = 1) out vec4 oA;
 layout(location = 2) out vec4 oF;
@@ -992,7 +1118,12 @@ void main() {
   vec2 ru = gather(0, p.xy, p.z, gu);
   vec2 rv = gather(1, p.xy, p.w, gv);
   vec2 v = vec2(ru.x, rv.x);
-  if (friction > 0.) {
+  bool rubs = friction > 0.;
+#ifdef MIXED
+  nu = texelFetch(kindT, t, 0).w;
+  rubs = rubs && nu * dt < ${THIN} * h * h;
+#endif
+  if (rubs) {
     float x = p.x, y = p.y;
     if (x - h < h) v = rub(v, x - h, vec2(0., 1.), 0.);
     if (float(N.x - 1) * h - x < h) v = rub(v, float(N.x - 1) * h - x, vec2(0., 1.), 0.);
@@ -1019,7 +1150,14 @@ uniform sampler2D P0, qT;
 uniform float dt;
 out vec4 o;
 float Q(ivec2 c) { return inGrid(c) ? texelFetch(qT, c, 0).r : 0.; }
+#ifdef MIXED
+uniform sampler2D heavyT;
+#endif
 float faceVal(ivec2 c, ivec2 off) {
+#ifdef MIXED
+  int k = off.x == 1 ? 0 : 1;
+  return wAt(c)[k] > 0. ? texelFetch(heavyT, c, 0)[2 + k] * (Q(c - off) - Q(c)) : 0.;
+#endif
 #ifdef SHAPES
   return wAt(c)[off.x == 1 ? 0 : 1] > 0. ? Q(c - off) - Q(c) : 0.;
 #endif
@@ -1109,11 +1247,12 @@ function compile(gl, type, src) {
   return s;
 }
 
-function program(ctx, name, shapes) {
-  const key = shapes ? `${name}+` : name;
+function program(ctx, name, shapes, mixed) {
+  const key = mixed ? `${name}*` : shapes ? `${name}+` : name;
+  const define = `#define SHAPES\n${mixed ? "#define MIXED\n" : ""}`;
   if (ctx.programs[key]) return ctx.programs[key];
   const of = (code) =>
-    shapes ? code.replace("#version 300 es\n", "$&#define SHAPES\n") : code;
+    shapes || mixed ? code.replace("#version 300 es\n", `$&${define}`) : code;
   const { gl } = ctx;
   const def = PROGRAMS[name];
   const p = gl.createProgram();
@@ -1163,6 +1302,10 @@ export class GpuFlip {
     this.restDensity = (h * h) / (this.seedDx * this.seedDy);
     this.maxParticles = maxParticles;
     this.numParticles = 0;
+    /** Which liquid each particle is of, and what new ones are. */
+    this.kinds = new Uint8Array(maxParticles);
+    this.kind = 0;
+    this.mixed = false;
     this.obstacle = { active: false, x: 0, y: 0, r: 0, vx: 0, vy: 0 };
     this.solids = new Solids(this.fNumX, this.fNumY, h);
     this.time = 0;
@@ -1308,7 +1451,7 @@ export class GpuFlip {
 
   run(name, uniforms, targets, opts = {}) {
     const gl = this.gl;
-    const prog = program(this.ctx, name, this.solids.active);
+    const prog = program(this.ctx, name, this.solids.active, this.mixed);
     gl.useProgram(prog.p);
     const all = {
       N: [this.fNumX, this.fNumY],
@@ -1316,6 +1459,9 @@ export class GpuFlip {
       r: this.r,
       faceT: this.faceT,
       solidT: this.solidT,
+      kindT: this.kindT,
+      mixT: this.mixT,
+      heavyT: this.heavyT,
       np: this.numParticles,
       rest: this.restDensity,
       cut: this.cutNow ? 1 : 0,
@@ -1387,7 +1533,7 @@ export class GpuFlip {
     if (this.numParticles >= this.maxParticles) return false;
     if (!this.pending.length) this.pendingStart = this.numParticles;
     this.pending.push(x, y, vx, vy);
-    this.numParticles++;
+    this.kinds[this.numParticles++] = this.kind;
     this.version++;
     return true;
   }
@@ -1418,6 +1564,69 @@ export class GpuFlip {
       i += n;
     }
     this.pending = [];
+    this.sendKinds(this.pendingStart, end);
+  }
+
+  /**
+   * The liquids there are: what each weighs, kg/m^3, how thick it is, m^2/s,
+   * and whether it keeps `apart` from the others or mixes with them.
+   */
+  setLiquids(liquids) {
+    this.liquids = liquids;
+    const mixed = liquids.length > 1;
+    if (mixed && !this.kindT) {
+      const { gl, fNumX: nx, fNumY: ny } = this;
+      const { RGBA32F, RG32F } = gl;
+      this.kindT = this.tex(PW, this.PH, RGBA32F);
+      this.mixT = this.tex(nx, ny, RGBA32F);
+      this.heavyT = this.tex(nx, ny, RGBA32F);
+      this.accV = this.tex(nx, ny, RGBA32F);
+      this.accC = this.tex(nx, ny, RGBA32F);
+      for (const lv of this.levels) {
+        lv.open = lv.face;
+        lv.heavy =
+          lv === this.levels[0] ? this.heavyT : this.tex(...lv.N, RG32F);
+      }
+    }
+    if (mixed !== this.mixed) {
+      this.mixed = mixed;
+      this.solids.always = mixed;
+      this.sent = -1;
+      for (const lv of this.levels) lv.face = mixed ? lv.heavy : lv.open;
+      // The pressure is in other units now.
+      this.dtPrev = { main: 0, drift: 0 };
+    }
+    this.sendKinds();
+  }
+
+  /** What the particles from one to another are, in whole rows of them. */
+  sendKinds(from = 0, to = this.numParticles) {
+    if (!this.mixed || !(to > from)) return;
+    this.thickestNow = undefined;
+    const { gl, kinds, liquids } = this;
+    const first = Math.floor(from / PW);
+    const rows = Math.ceil(to / PW) - first;
+    const each = liquids.map(({ density, viscosity, apart }) => {
+      const heavy = density / UNIT;
+      const thick = Math.max(viscosity, 1e-7);
+      // By sort they part: all that mix with water are of one.
+      return [heavy, Math.log(thick * heavy), apart ? heavy : 1, thick];
+    });
+    const data = new Float32Array(4 * PW * rows);
+    for (let i = 0; i < PW * rows; i++)
+      data.set(each[kinds[first * PW + i]] ?? each[0], 4 * i);
+    gl.bindTexture(gl.TEXTURE_2D, this.kindT);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      first,
+      PW,
+      rows,
+      gl.RGBA,
+      gl.FLOAT,
+      data
+    );
   }
 
   // The CPU's arrays, read back once per step at most.
@@ -1552,6 +1761,11 @@ export class GpuFlip {
     };
     send(this.faceT, solids.wu, solids.wv, solids.su, solids.sv);
     send(this.solidT, solids.d, solids.vx, solids.vy, solids.open);
+    if (!this.mixed) this.coarsen();
+  }
+
+  /** The faces of the coarser grids. */
+  coarsen() {
     for (let l = 1; l < this.levels.length; l++) {
       const lv = this.levels[l];
       const fine = this.levels[l - 1];
@@ -1697,7 +1911,14 @@ export class GpuFlip {
     const { r, z, d, adT, sig, dAd } = this.cg;
     this.run(
       "pcgInit",
-      { qT: q.a, rhsT: rhs, cellT: this.cell, chan, qScale: scale },
+      {
+        qT: q.a,
+        rhsT: rhs,
+        cellT: this.cell,
+        faceT: this.levels[0].face,
+        chan,
+        qScale: scale,
+      },
       [q.b, r.b]
     );
     q.swap();
@@ -1711,7 +1932,11 @@ export class GpuFlip {
     );
     d.swap();
     for (let k = 0; k < iters; k++) {
-      this.run("matvec", { dT: d.a, cellT: this.cell }, [adT]);
+      this.run(
+        "matvec",
+        { dT: d.a, cellT: this.cell, faceT: this.levels[0].face },
+        [adT]
+      );
       this.sum(adT, adT, 1, dAd);
       this.run(
         "pcgUpdate",
@@ -1743,7 +1968,8 @@ export class GpuFlip {
       this.stirrer());
     const { velX, cell: cellT } = this;
     this.run("stirOff", { X: velX.a }, [x.a]);
-    this.run("stirAll", { X: x.a, cellT, k }, [W]);
+    const spread = this.mixed ? dt / (this.h * this.h) : k;
+    this.run("stirAll", { X: x.a, cellT, k: spread }, [W]);
     this.run("stirRest", { X: x.a, W }, [r.a]);
     this.sum(r.a, r.a, 3, sig.a);
     this.sum(r.a, r.a, 3, begun);
@@ -1826,6 +2052,17 @@ export class GpuFlip {
     };
   }
 
+  /** The viscosity of the thickest liquid about, found when they change. */
+  thickest() {
+    if (this.thickestNow !== undefined) return this.thickestNow;
+    const there = new Uint8Array(this.liquids.length);
+    for (let i = 0; i < this.numParticles; i++) there[this.kinds[i]] = 1;
+    return (this.thickestNow = Math.max(
+      1e-7,
+      ...this.liquids.map(({ viscosity }, k) => (there[k] ? viscosity : 0))
+    ));
+  }
+
   clear(t) {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo([t]));
@@ -1839,7 +2076,13 @@ export class GpuFlip {
     this.cutNow = !drift && this.lastCut;
     this.run(
       "residual",
-      { qT: pair.a, rhsT: this.rhs, cellT: this.cell, chan: drift ? 1 : 0 },
+      {
+        qT: pair.a,
+        rhsT: this.rhs,
+        cellT: this.cell,
+        faceT: this.levels[0].face,
+        chan: drift ? 1 : 0,
+      },
       [this.resT]
     );
     this.cutNow = false;
@@ -1862,7 +2105,7 @@ export class GpuFlip {
     // The coarser grids cannot see a curve's thin wall, so with one the solve
     // comes on slowly: 6 left a tenth of the error, and jets of 5 m/s.
     const graph = this.solids.hasShape;
-    const cgIters = o.cgIters ?? (graph ? 8 : 6);
+    const cgIters = o.cgIters ?? (graph || this.mixed ? 8 : 6);
     const every = o.driftEvery ?? 4;
     this.stepCount++;
     const drift = o.compensateDrift !== false && this.stepCount % every === 0;
@@ -1931,7 +2174,14 @@ export class GpuFlip {
       this.run("sliver", { cellT: cell1 }, [cell0]);
       this.run("sliver", { cellT: cell0 }, [cell1]);
       this.cutNow = cutSurface;
-      this.run("diagonal", { cellT: cell1 }, [this.cell]);
+      if (this.mixed) {
+        this.run("blend", { accV: this.accV, accC: this.accC }, [this.mixT]);
+        this.run("weigh", { cellT: cell1 }, [this.heavyT]);
+        this.coarsen();
+      }
+      this.run("diagonal", { cellT: cell1, faceT: this.levels[0].face }, [
+        this.cell,
+      ]);
       this.cutNow = false;
     } else if (cutSurface) this.run("mark", { cellT: this.cell0 }, [this.cell]);
     else {
@@ -1972,7 +2222,7 @@ export class GpuFlip {
       this.velX.b,
     ]);
     this.velX.swap();
-    const nu = o.viscosity ?? 1e-6;
+    const nu = this.mixed ? this.thickest() : (o.viscosity ?? 1e-6);
     const k = (nu * dt) / (this.h * this.h);
     if (k > THIN) this.stir(k, dt, o);
     this.cutNow = false;
@@ -1999,7 +2249,7 @@ export class GpuFlip {
         cellT: this.cell,
         flipRatio: o.flipRatio ?? 0.9,
         apic,
-        friction: o.wallFriction === false || k > THIN ? 0 : 1,
+        friction: o.wallFriction === false || (k > THIN && !this.mixed) ? 0 : 1,
         nu,
         dt,
       },

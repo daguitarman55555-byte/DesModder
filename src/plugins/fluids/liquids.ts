@@ -18,6 +18,8 @@ export interface Liquid {
   /** How it bends light, as a refractive index. */
   bend: number;
   metal?: boolean;
+  /** Keeps apart from water, as oil does, where others mix with it. */
+  apart?: boolean;
 }
 
 /** At 20 C, and for lava as it runs; honey and syrup differ jar by jar. */
@@ -48,6 +50,7 @@ export const LIQUIDS: readonly Liquid[] = [
     colour: "#b9a01c",
     clarity: 0.8,
     bend: 1.47,
+    apart: true,
   },
   {
     id: "syrup",
@@ -85,6 +88,7 @@ export const LIQUIDS: readonly Liquid[] = [
     clarity: 0,
     bend: 1.6,
     metal: true,
+    apart: true,
   },
   {
     id: "lava",
@@ -94,6 +98,7 @@ export const LIQUIDS: readonly Liquid[] = [
     colour: "#ff5a0a",
     clarity: 0,
     bend: 1.6,
+    apart: true,
   },
 ];
 
@@ -107,7 +112,11 @@ export const GRAVITIES = [
 export type GravityId = (typeof GRAVITIES)[number]["id"];
 
 export interface LiquidConfig {
+  /** What the tank is filled with. */
   chosen: string;
+  /** What dragging in the tank does, and the liquid it places. */
+  drag: "push" | "place";
+  placed: string;
   custom: Liquid[];
   gravity: GravityId;
 }
@@ -127,7 +136,8 @@ export function within(measure: Measure, value: number) {
 }
 
 function readLiquid(saved: unknown): Liquid | undefined {
-  const { id, name, colour, metal, ...rest } = (saved ?? {}) as Partial<Liquid>;
+  const { id, name, colour, metal, apart, ...rest } = (saved ??
+    {}) as Partial<Liquid>;
   if (typeof id !== "string" || typeof name !== "string") return undefined;
   if (typeof colour !== "string" || !/^#[\da-f]{6}$/i.test(colour))
     return undefined;
@@ -145,6 +155,7 @@ function readLiquid(saved: unknown): Liquid | undefined {
     clarity,
     bend,
     ...(metal === true && { metal }),
+    ...(apart === true && { apart }),
   };
 }
 
@@ -156,19 +167,25 @@ export function readLiquidConfig(text: string): LiquidConfig {
   const custom = (Array.isArray(saved.custom) ? saved.custom : [])
     .map(readLiquid)
     .filter((liquid) => liquid !== undefined);
-  const known = [...LIQUIDS, ...custom].some(({ id }) => id === saved.chosen);
+  const known = (wanted: unknown, otherwise: string) =>
+    [...LIQUIDS, ...custom].find(({ id }) => id === wanted)?.id ?? otherwise;
   return {
     custom,
-    chosen: known ? saved.chosen! : "water",
+    chosen: known(saved.chosen, "water"),
+    drag: saved.drag === "place" ? "place" : "push",
+    placed: known(saved.placed, "honey"),
     gravity: GRAVITIES.some(({ id }) => id === saved.gravity)
       ? saved.gravity!
       : "earth",
   };
 }
 
-export function chosenLiquid({ chosen, custom }: LiquidConfig) {
-  return [...LIQUIDS, ...custom].find(({ id }) => id === chosen) ?? LIQUIDS[0];
-}
+export const findLiquid = ({ custom }: LiquidConfig, wanted: string) =>
+  [...LIQUIDS, ...custom].find(({ id }) => id === wanted);
+export const chosenLiquid = (config: LiquidConfig) =>
+  findLiquid(config, config.chosen) ?? LIQUIDS[0];
+export const placedLiquid = (config: LiquidConfig) =>
+  findLiquid(config, config.placed) ?? LIQUIDS[0];
 
 export const gravityOf = (config: LiquidConfig) =>
   GRAVITIES.find(({ id }) => id === config.gravity)!.g;
@@ -176,6 +193,48 @@ export const gravityOf = (config: LiquidConfig) =>
 /** Viscosity over density, m^2/s. Past the most, nothing is seen to change. */
 export const kinematic = ({ viscosity, density }: Liquid) =>
   Math.min(viscosity / 1000 / density, 1);
+
+/** What a solver needs of a liquid. */
+export interface Stuff {
+  /** kg/m^3 */
+  density: number;
+  /** Viscosity over density, m^2/s. */
+  viscosity: number;
+  apart: boolean;
+}
+export const stuffOf = (liquid: Liquid): Stuff => ({
+  density: liquid.density,
+  viscosity: kinematic(liquid),
+  apart: liquid.apart === true,
+});
+
+/** More kinds than this at once a tank does not hold. */
+export const MOST_KINDS = 8;
+
+/**
+ * The liquids in a tank, each by the number its particles bear: the first is
+ * what it was filled with, the others have been placed in it.
+ */
+export class Contents {
+  list: Liquid[] = [];
+
+  fill(liquid: Liquid) {
+    this.list = [liquid];
+  }
+  /** The number of a liquid that is to be placed; none where there is no room. */
+  add(liquid: Liquid): number | undefined {
+    const at = this.list.findIndex(({ id }) => id === liquid.id);
+    if (at >= 0) return at;
+    if (this.list.length >= MOST_KINDS) return undefined;
+    this.list = [...this.list, liquid];
+    return this.list.length - 1;
+  }
+  /** As they are now: the user may have changed one, or thrown it away. */
+  renew(find: (id: string) => Liquid | undefined) {
+    const now = this.list.map((liquid) => find(liquid.id) ?? liquid);
+    if (now.some((liquid, i) => liquid !== this.list[i])) this.list = now;
+  }
+}
 
 /** What the picture needs of a liquid (tank/look.js). */
 export interface LiquidLook {
