@@ -76,6 +76,8 @@ export interface WaterHost {
   inverted: () => boolean;
   /** How much of the paper the panel hides at its right, in CSS pixels. */
   hidden: () => number;
+  /** Whether this calculator has flat paper to stand a tank on. */
+  flat: () => boolean;
 }
 
 export class WaterSession {
@@ -132,6 +134,7 @@ export class WaterSession {
 
   /** Begins a scene; the one last chosen where none is named. */
   start(scene: SceneId = this.config.scene) {
+    if (!this.host.flat()) return;
     this.host.starting();
     this.set({ scene });
     this.message = "";
@@ -141,7 +144,7 @@ export class WaterSession {
       this.host.changed();
       return;
     }
-    if (!this.config.place) this.fitToView();
+    if (!this.inView) this.fitToView();
     this.playing = true;
     this.begin();
   }
@@ -189,6 +192,22 @@ export class WaterSession {
   }
 
   /** Stands the tank in the middle of what is seen of the graph. */
+  /** Whether most of the tank as last placed is on the paper now. */
+  private get inView() {
+    const { place, scene } = this.config;
+    if (!place) return false;
+    const { left, right, bottom, top } =
+      this.host.calc.graphpaperBounds.mathCoordinates;
+    const width = sceneOf(scene).width * place.metre;
+    const height = sceneOf(scene).height * place.metre;
+    const across = Math.min(right, place.x + width) - Math.max(left, place.x);
+    const up = Math.min(top, place.y + height) - Math.max(bottom, place.y);
+    // And not a speck of it, in a view zoomed far out since.
+    return (
+      across > 0.7 * width && up > 0.7 * height && width > 0.2 * (right - left)
+    );
+  }
+
   fitToView() {
     const { calc, hidden } = this.host;
     const {

@@ -193,6 +193,9 @@ vec4 look(vec2 p) {
   }
   c *= 0.74 + 0.30 * min(sun, 3.);
   c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));
+  // On black paper there is nothing behind for the water to take light from:
+  // what is seen is the light it scatters itself, more of it near the top.
+  c += uInvert * vec3(0.015, 0.150, 0.215) * (0.55 + 0.45 * exp(-3. * above)) * min(sun, 1.5);
   // The meniscus: a dark line where light is bent away, a bright one above.
   vec2 n = length(s) > 1e-3 ? -normalize(s) : vec2(0., 1.);
   float up = 0.5 + 0.5 * n.y;

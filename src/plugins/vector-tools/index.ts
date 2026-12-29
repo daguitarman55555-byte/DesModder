@@ -8,6 +8,7 @@ import {
 } from "../../symbolic/graphInstall";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { PluginController } from "../PluginController";
+import { warmUp } from "../../field-rendering/sim/lbm/GpuD2Q9";
 import {
   VectorToolsPanelFunc,
   fluidPanel,
@@ -2519,6 +2520,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   /** Told by the panel itself: the readouts are worked out only for eyes. */
   showFluidPanel(shown: boolean) {
     this.fluidPanelShown = shown;
+    if (shown) warmUp();
   }
 
   /**

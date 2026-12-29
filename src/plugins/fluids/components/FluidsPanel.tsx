@@ -77,6 +77,12 @@ function airTab(fluids: Fluids, mode: "windTunnel" | "stirredBox") {
 
 function waterTab(fluids: Fluids) {
   const { water } = fluids;
+  if (fluids.cc.is3dProduct())
+    return (
+      <p class="dsm-fluids-hint">
+        This runs on the 2D graphing calculator and on geometry, not in 3D yet.
+      </p>
+    );
   const config = () => water.config;
   return (
     <div class="dsm-fluids-water">

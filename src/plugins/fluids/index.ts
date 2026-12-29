@@ -58,6 +58,7 @@ export default class Fluids extends PluginController<Settings> {
       changed: () => {
         if (this.panel) this.util.tick();
       },
+      flat: () => !this.cc.is3dProduct(),
       // One fluid on the paper at a time.
       starting: () => {
         if (this.vectorTools?.getConfig().fluid.mode !== "off")

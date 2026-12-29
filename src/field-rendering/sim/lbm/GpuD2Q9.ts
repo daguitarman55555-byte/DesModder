@@ -29,11 +29,11 @@
  * other, and nothing is read and written in the same pass.
  */
 
+import { startLink } from "../../programLink";
 import { Q, rescaleFactors, shiftedEquilibrium, type Collision } from "./d2q9";
 import { CX, CY, OPPOSITE, W } from "./lattice";
 import {
   MIRROR,
-  NORMAL,
   PERIODIC,
   SIDES,
   isOpen,
@@ -140,6 +140,10 @@ const each = (line: (i: number) => string) => DIRECTIONS.map(line).join("\n");
  * GPU gives every cell the registers the longest path needs, so nearly all of
  * them were paying for walls they are nowhere near.
  */
+/** Moving population i of a cell, from its first two texels. */
+const held = (i: number, texels: string) =>
+  `${texels}[${slot(i) >> 2}][${slot(i) & 3}] / POP_SCALE`;
+
 const STEP = `#version 300 es
 #define OPEN_ONLY __OPEN_ONLY__
 #define CENTRAL __CENTRAL__
@@ -198,25 +202,9 @@ layout(location = 3) out vec4 o3;
 
 ${intArray("CXS", CX)}
 ${intArray("CYS", CY)}
-${intArray("OPP", OPPOSITE)}
 ${floatArray("WS", W)}
-${intArray(
-  "MIRROR",
-  SIDES.flatMap((side) => MIRROR[side])
-)}
-${intArray(
-  "NORMALS",
-  SIDES.flatMap((side) => NORMAL[side])
-)}
 ${intArray("FRAME", FRAMES)}
 ${floatArray("FRAME_VECTOR", FRAME_VECTORS)}
-
-/** Population i of a cell, from its three texels. */
-float population(int i, vec4 a, vec4 b, float rest) {
-  if (i == 0) return rest;
-  if (i == 8) return a.x / POP_SCALE;
-  return i < 4 ? a[i] / POP_SCALE : b[i - 4] / POP_SCALE;
-}
 
 // reconstructOpen in boundaries.ts. side is 0 for left, 1 for right.
 void reconstruct(inout float g[9], int side, vec2 prescribed, vec2 force) {
@@ -284,47 +272,42 @@ ${each(
 }
 
 /**
- * Where a cell by an edge or a solid finds the population arriving along i:
- * which cell, which of its populations, and how far that is all there is to it
- * (OPEN_FLUID may still turn out to be solid, MOVING adds the wall's motion).
+ * Where a cell by an edge or a solid finds the population that would come from
+ * cell s: which cell, which of its populations, and how far that is all there
+ * is to it (OPEN_FLUID may still turn out to be solid, MOVING adds the wall's
+ * motion). It answers with one of four names, not a number to look up: tables
+ * read at a computed place took Direct3D 0.4 s more to compile.
  */
 const int PLAIN = 0;
 const int OPEN_FLUID = 1;
 const int MOVING = 2;
-void source(int i, ivec2 c, ivec2 n, out ivec2 from, out int which, out int how) {
-  ivec2 s = c - ivec2(CXS[i], CYS[i]);
+const int ITSELF = 0;
+const int OPPOSITE = 1;
+const int MIRROR_X = 2;
+const int MIRROR_Y = 3;
+void source(ivec2 s, ivec2 c, ivec2 n, out ivec2 from, out int which, out int how) {
   int wall = -1;
   bool open = false;
   if (s.x < 0 || s.x >= n.x) {
     int side = s.x < 0 ? 0 : 1;
-    int kind = u_kind[side];
+    int kind = side == 0 ? u_kind[0] : u_kind[1];
     if (kind == 0) s.x = s.x < 0 ? s.x + n.x : s.x - n.x;
     else if (kind <= 2) wall = side;
     else open = true;
   }
   if (s.y < 0 || s.y >= n.y) {
     int side = s.y < 0 ? 2 : 3;
-    if (u_kind[side] == 0) s.y = s.y < 0 ? s.y + n.y : s.y - n.y;
+    int kind = side == 2 ? u_kind[2] : u_kind[3];
+    if (kind == 0) s.y = s.y < 0 ? s.y + n.y : s.y - n.y;
     else wall = side;
   }
-  from = c;
-  which = i;
-  how = PLAIN;
-  if (wall >= 0) {
-    if (u_kind[wall] == 2) {
-      from = ivec2(
-        NORMALS[wall * 2] != 0 ? c.x : clamp(s.x, 0, n.x - 1),
-        NORMALS[wall * 2 + 1] != 0 ? c.y : clamp(s.y, 0, n.y - 1)
-      );
-      which = MIRROR[wall * 9 + i];
-    } else {
-      which = OPP[i];
-      how = MOVING + wall;
-    }
-  } else if (!open) {
-    from = s;
-    how = OPEN_FLUID;
-  }
+  bool slips = wall >= 0 && (wall < 2 ? (wall == 0 ? u_kind[0] : u_kind[1]) : (wall == 2 ? u_kind[2] : u_kind[3])) == 2;
+  bool upright = wall < 2;
+  from = wall < 0 ? (open ? c : s)
+    : slips ? (upright ? ivec2(c.x, clamp(s.y, 0, n.y - 1)) : ivec2(clamp(s.x, 0, n.x - 1), c.y))
+    : c;
+  which = wall < 0 ? ITSELF : slips ? (upright ? MIRROR_X : MIRROR_Y) : OPPOSITE;
+  how = wall < 0 ? (open ? PLAIN : OPEN_FLUID) : slips ? PLAIN : MOVING + wall;
 }
 
 void main() {
@@ -355,9 +338,12 @@ ${each(
     ivec2 from[9];
     int which[9];
     int how[9];
-${each((i) => `    source(${i}, c, n, from[${i}], which[${i}], how[${i}]);`)}
-    vec4 mine0 = texelFetch(u_g0, c, 0);
-    vec4 mine1 = texelFetch(u_g1, c, 0);
+${each((i) =>
+  i === 0
+    ? "    from[0] = c; which[0] = ITSELF; how[0] = OPEN_FLUID;"
+    : `    source(c - ivec2(${CX[i]}, ${CY[i]}), c, n, from[${i}], which[${i}], how[${i}]);`
+)}
+    vec4 mine[2] = vec4[2](texelFetch(u_g0, c, 0), texelFetch(u_g1, c, 0));
     vec4 mine2 = texelFetch(u_g2, c, 0);
     vec4 cut0 = texelFetch(u_links0, c, 0);
     vec4 cut1 = texelFetch(u_links1, c, 0);
@@ -365,9 +351,15 @@ ${each((i) => `    source(${i}, c, n, from[${i}], which[${i}], how[${i}]);`)}
     float pulled[9];
     int body[9];
 ${each(
-  (
-    i
-  ) => `    pulled[${i}] = population(which[${i}], texelFetch(u_g0, from[${i}], 0), texelFetch(u_g1, from[${i}], 0), texelFetch(u_g2, from[${i}], 0).x);
+  (i) => `${
+    i === 0
+      ? "    pulled[0] = texelFetch(u_g2, from[0], 0).x;"
+      : `    vec4 near${i}[2] = vec4[2](texelFetch(u_g0, from[${i}], 0), texelFetch(u_g1, from[${i}], 0));
+    pulled[${i}] = which[${i}] == ITSELF ? ${held(i, `near${i}`)}
+      : which[${i}] == OPPOSITE ? ${held(OPPOSITE[i], `near${i}`)}
+      : which[${i}] == MIRROR_X ? ${held(MIRROR.left[i], `near${i}`)}
+      : ${held(MIRROR.bottom[i], `near${i}`)};`
+  }
     // Stored as a byte in a normalized texture.
     body[${i}] = how[${i}] == OPEN_FLUID && u_hasSolid ? int(texelFetch(u_solid, from[${i}], 0).r * 255.0 + 0.5) : 0;`
 )}
@@ -376,20 +368,21 @@ ${each((i) => {
   if (i === 0) return "    g[0] = pulled[0];";
   return `    g[${i}] = pulled[${i}];
     if (how[${i}] >= MOVING) {
-      vec2 wv = u_wallVelocity[how[${i}] - MOVING];
+      int w = how[${i}] - MOVING;
+      vec2 wv = w == 0 ? u_wallVelocity[0] : w == 1 ? u_wallVelocity[1] : w == 2 ? u_wallVelocity[2] : u_wallVelocity[3];
       g[${i}] += (6.0 * WS[${i}]) * (rhoOld * (float(CXS[${i}]) * wv.x + float(CYS[${i}]) * wv.y));
     }
     if (body[${i}] > 0) {
       // Interpolated bounce-back, as in CpuD2Q9.step. Where the wall cuts the
       // link: halfway without link fractions. The cell beyond this one is the
       // one the opposite population is pulled from.
-      float outgoing = population(${o}, mine0, mine1, mine2.x);
+      float outgoing = ${held(o, "mine")};
       float twoQ = 2.0 * (u_hasLinks ? cut${i <= 4 ? 0 : 1}[${(i - 1) & 3}] : 0.5);
       ivec2 k = c + ivec2(CXS[${i}], CYS[${i}]);
       bool beyond = k.x >= 0 && k.x < n.x && k.y >= 0 && k.y < n.y && body[${o}] == 0;
       float incoming = twoQ < 1.0
         ? (beyond ? twoQ * outgoing + (1.0 - twoQ) * pulled[${o}] : outgoing)
-        : outgoing / twoQ + ((twoQ - 1.0) / twoQ) * population(${i}, mine0, mine1, mine2.x);
+        : outgoing / twoQ + ((twoQ - 1.0) / twoQ) * ${held(i, "mine")};
       g[${i}] = incoming;
       linkFx -= float(CXS[${i}]) * (outgoing + incoming);
       linkFy -= float(CYS[${i}]) * (outgoing + incoming);
@@ -878,12 +871,11 @@ export class GpuD2Q9 {
     this.tau = options.tau;
     this.force = options.force ?? [0, 0];
     this.storage = options.storage ?? "fp32";
+    const stepSource = (openOnly: number) =>
+      stepFragment(openOnly, options.collision);
     const step = (vertex: string, openOnly: number): Pass => {
-      const source = STEP.replace("__OPEN_ONLY__", String(openOnly)).replace(
-        "__CENTRAL__",
-        options.collision === "central" ? "1" : "0"
-      );
-      const program = link(gl, vertex, this.withScale(source));
+      const source = stepSource(openOnly);
+      const program = kept(gl, vertex, this.withScale(source)).take();
       const cache = new Map<string, WebGLUniformLocation | null>();
       const at = (name: string) => {
         if (!cache.has(name))
@@ -894,6 +886,9 @@ export class GpuD2Q9 {
       STEP_UNITS.forEach((name, unit) => gl.uniform1i(at(name), unit));
       return { program, at };
     };
+    // Both asked for before either is waited for: they compile side by side.
+    kept(gl, VERTEX, this.withScale(stepSource(1)));
+    kept(gl, EDGE_VERTEX, this.withScale(stepSource(0)));
     this.passes = [step(VERTEX, 1), step(EDGE_VERTEX, 0)];
     this.sets = [this.createSet(), this.createSet()];
     this.solidTexture = this.createTexture(gl.R8, this.nx, this.ny);
@@ -970,10 +965,7 @@ export class GpuD2Q9 {
   }
 
   private withScale(source: string) {
-    return source.replace(
-      "__POP_SCALE__",
-      this.storage === "fp16s" ? `${FP16S_SCALE}.0` : "1.0"
-    );
+    return withScale(source, this.storage);
   }
 
   private createSet(): TextureSet {
@@ -1330,7 +1322,7 @@ export class GpuD2Q9 {
    */
   rescale(scale: number, tau: number) {
     const { gl } = this;
-    this.rescaleProgram ??= link(gl, VERTEX, this.withScale(RESCALE));
+    this.rescaleProgram ??= kept(gl, VERTEX, this.withScale(RESCALE)).take();
     const program = this.rescaleProgram;
     gl.useProgram(program);
     gl.viewport(0, 0, this.nx, this.ny);
@@ -1504,7 +1496,7 @@ export class GpuD2Q9 {
 
   private createViewPass() {
     const { gl } = this;
-    const program = link(gl, VERTEX, VIEW);
+    const program = kept(gl, VERTEX, VIEW).take();
     const at = (name: string) => gl.getUniformLocation(program, name);
     gl.useProgram(program);
     ["u_macro", "u_solid", "u_psm"].forEach((name, unit) =>
@@ -1694,12 +1686,42 @@ export class GpuD2Q9 {
     if (this.viewPass !== undefined) {
       gl.deleteTexture(this.viewPass.texture);
       gl.deleteFramebuffer(this.viewPass.framebuffer);
-      gl.deleteProgram(this.viewPass.program);
       this.viewPass = undefined;
     }
-    for (const { program } of this.passes) gl.deleteProgram(program);
-    if (this.rescaleProgram) gl.deleteProgram(this.rescaleProgram);
   }
+}
+
+/**
+ * The programs a context has compiled. The step's two took a second, and a
+ * lattice is built afresh at every restart, and twice at the first start; so
+ * they stay until the context goes, which takes them with it.
+ */
+const programs = new WeakMap<
+  WebGL2RenderingContext,
+  Map<string, { take: () => WebGLProgram }>
+>();
+
+function kept(
+  gl: WebGL2RenderingContext,
+  vertex: string,
+  fragment: string
+): { take: () => WebGLProgram } {
+  let known = programs.get(gl);
+  if (known === undefined) programs.set(gl, (known = new Map()));
+  const key = vertex + fragment;
+  let entry = known.get(key);
+  if (entry === undefined) {
+    const link = startLink(
+      gl,
+      vertex,
+      fragment,
+      (log) => new Error(`The fluid's shader could not be compiled: ${log}`)
+    );
+    let program: WebGLProgram | undefined;
+    entry = { take: () => (program ??= link.take()) };
+    known.set(key, entry);
+  }
+  return entry;
 }
 
 export function link(
@@ -1732,6 +1754,50 @@ export function link(
     );
   }
   return program;
+}
+
+const withScale = (source: string, storage: PopulationStorage) =>
+  source.replace(
+    "__POP_SCALE__",
+    storage === "fp16s" ? `${FP16S_SCALE}.0` : "1.0"
+  );
+
+/** The step's program: one for cells with nothing near, one for the rest. */
+const stepFragment = (openOnly: number, collision: Collision | undefined) =>
+  STEP.replace("__OPEN_ONLY__", String(openOnly)).replace(
+    "__CENTRAL__",
+    collision === "central" ? "1" : "0"
+  );
+
+let warmed = false;
+/**
+ * Has the browser compile what a fluid starts with, before one is asked for.
+ * It keeps what it has compiled, so the start itself need not wait: the step
+ * near walls alone held the page for 0.7 s.
+ */
+export function warmUp() {
+  if (warmed) return;
+  warmed = true;
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (!gl) return;
+  const links = [[VERTEX, 1] as const, [EDGE_VERTEX, 0] as const].map(
+    ([vertex, openOnly]) =>
+      startLink(
+        gl,
+        vertex,
+        withScale(stepFragment(openOnly, "central"), "fp32"),
+        (log) => new Error(log)
+      )
+  );
+  const look = () => {
+    if (!links.every((link) => link.done)) {
+      setTimeout(look, 100);
+      return;
+    }
+    for (const link of links) link.cancel();
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  setTimeout(look, 100);
 }
 
 /** A lattice on a context of its own, as the verification tests use. */
