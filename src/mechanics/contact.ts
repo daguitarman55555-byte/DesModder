@@ -13,7 +13,7 @@
  * Written once over an arithmetic `Ar`, for float64 and double-double alike.
  */
 import { closest, near as found, within, type Arc } from "./curve";
-import type { Expr } from "./engine";
+import type { Expr, Rotor } from "./engine";
 
 export interface Ar<T> {
   add: (a: T, b: T) => T;
@@ -950,6 +950,8 @@ export interface Env {
   eta?: number;
   /** wind along x, m/s */
   wind: number;
+  /** motors of a circuit that turn something */
+  rotors?: readonly Rotor[];
 }
 export const STILL: Env = { collide: true, air: 0, wind: 0 };
 

@@ -11,6 +11,8 @@ import {
   type Part,
   type System,
 } from "./engine";
+import type { Board } from "./circuit";
+import { circuitStep } from "./circuit-rows";
 import type { DrySpec } from "./contact";
 import { program, type Program } from "./program";
 
@@ -23,6 +25,14 @@ export interface Running {
   parts: readonly Part[];
   /** names the graph has already */
   taken?: Iterable<string>;
+  circuit?: {
+    board: Board;
+    /** what its parts go by: a letter and a number */
+    names: ReadonlyMap<string, readonly [string, number]>;
+    /** its symbols and wires: lines, [x₁, y₁, x₂, y₂], and rings, [x, y, r] */
+    lines: readonly number[][];
+    rings: readonly number[][];
+  };
 }
 export interface DesmosRows {
   /** seconds in one step */
@@ -150,6 +160,7 @@ export function desmosRows({
   w: ws,
   parts,
   taken: others = [],
+  circuit,
 }: Running): DesmosRows | null {
   const n = S.coords.length;
   const taken = new Set<string>(others);
@@ -545,22 +556,88 @@ export function desmosRows({
         where.set(id, name);
         draw.push(`${name}=${spot(id)}`);
       }
-  const drive = new Map(S.drives.map((d) => [d.key, d]));
-  const values = S.params
-    .filter((p) => seen.has(p.key))
-    .map((p) => {
-      const d = drive.get(p.key);
-      return `${names.get(p.key)}=${
-        d
-          ? `${number(d.amp)}\\cos\\left(2\\pi\\cdot${number(d.f)}${t}\\right)`
-          : number(p.value)
-      }`;
-    });
   const now = S.coords.flatMap((c, i) => [
     `${names.get(c.q)}=${number(+qs[i].toPrecision(12))}`,
     `${names.get(c.w)}=${number(+ws[i].toPrecision(12))}`,
   ]);
+  /** the circuit: the rows of what it holds, and how a step changes that */
+  function electric(
+    { board, names: called, lines, rings }: NonNullable<Running["circuit"]>,
+    span: number
+  ) {
+    const made = circuitStep(board, span);
+    if (!made || made.next.length > 40) return null;
+    const rotors = new Map(S.rotors.map((r) => [r.id, r]));
+    const rows: string[] = [];
+    const LETTER = { volts: "V", amps: "I", speed: "\\omega" };
+    const held: string[] = [];
+    const driven = new Map<string, string>();
+    const all = made.states.map((s): string => {
+      const below = "id" in s ? called.get(s.id)!.join("") : "";
+      switch (s.of) {
+        case "one":
+          return "";
+        case "sin":
+        case "cos":
+          return `\\${s.of}\\left(2\\pi\\cdot${number(s.f)}${t}\\right)`;
+        case "shaft":
+        case "gain": {
+          const { gains } = rotors.get(s.id)!;
+          const sum = gains
+            .map(([k, x]) => {
+              const { w, z } = S.coords[k];
+              return `${number(x)}${names.get(s.of === "shaft" ? w : z)!}`;
+            })
+            .join("+")
+            .replace(/\+-/g, "-");
+          return `\\left(${sum}\\right)`;
+        }
+        default: {
+          const name = fresh(LETTER[s.of], below);
+          held.push(name);
+          rows.push(`${name}=${number(+s.now.toPrecision(12))}`);
+          const r = s.of === "amps" && rotors.get(s.id);
+          if (r) driven.set(r.current, name);
+          return name;
+        }
+      }
+    });
+    const steps = made.next.map((row, i) => {
+      const most = Math.max(...row.map(Math.abs));
+      const sum = row
+        .flatMap((x, j) =>
+          Math.abs(x) > 1e-15 * most
+            ? [`${number(+x.toPrecision(13))}${all[j]}`]
+            : []
+        )
+        .join("+")
+        .replace(/\+-/g, "-");
+      return `${held[i]}\\to ${sum || "0"}`;
+    });
+    // all lines of it are one row, and all rings another: the letter t runs along each
+    const list = (of: readonly number[][], k: number) =>
+      `\\left[${of.map((l) => number(+l[k].toFixed(4))).join(",")}\\right]`;
+    const along = (k: number) =>
+      `\\left(1-t\\right)\\cdot${list(lines, k)}+t\\cdot${list(lines, k + 2)}`;
+    const round = (k: number, f: string) =>
+      `${list(rings, k)}+${list(rings, 2)}\\cdot\\${f}\\left(2\\pi t\\right)`;
+    if (lines.length) rows.push(`\\left(${along(0)},${along(1)}\\right)`);
+    if (rings.length)
+      rows.push(`\\left(${round(0, "cos")},${round(1, "sin")}\\right)`);
+    return { rows, steps, driven };
+  }
+  const every = plain1(
+    Math.min(
+      n ? 0.002 : 0.01,
+      0.1 / Math.max(1, fastest(smooth, qs, ws)),
+      ...S.drives.map((d) => 0.02 / d.f),
+      ...(circuit ? beats(circuit.board) : [])
+    )
+  );
+  const wired = circuit && electric(circuit, every);
+  if (wired === null) return null;
   const step = [
+    ...(wired?.steps ?? []),
     ...S.coords.flatMap((c, i) => {
       const [a, b, d] = [c.q, c.w, c.z].map((s) => names.get(s)!);
       return [
@@ -572,21 +649,28 @@ export function desmosRows({
     ...lag.map(([old, at]) => `${old}\\to ${at}`),
     `${t}\\to ${t}+${h}`,
   ].join(",");
-  const every = plain1(
-    Math.min(
-      0.002,
-      0.1 / Math.max(1, fastest(smooth, qs, ws)),
-      ...S.drives.map((d) => 0.02 / d.f)
-    )
-  );
+  const drive = new Map(S.drives.map((d) => [d.key, d]));
+  const values = S.params
+    .filter((p) => seen.has(p.key))
+    .map((p) => {
+      const d = drive.get(p.key);
+      const current = wired?.driven.get(p.key);
+      if (current) return `${names.get(p.key)}=${current}`;
+      return `${names.get(p.key)}=${
+        d
+          ? `${number(d.amp)}\\cos\\left(2\\pi\\cdot${number(d.f)}${t}\\right)`
+          : number(p.value)
+      }`;
+    });
   return {
     h: every,
     list: [
       ...values,
       `${h}=${number(every)}`,
       // a supply that alternates goes on where it is now
-      `${t}=${S.drives.length ? number(+clock.toPrecision(12)) : 0}`,
+      `${t}=${S.drives.length || circuit ? number(+(circuit ? circuit.board.t : clock).toPrecision(12)) : 0}`,
       ...now,
+      ...(wired?.rows ?? []),
       ...prev.map((s, i) => `${s}=${number(+before[i].toPrecision(12))}`),
       ...lag.map(([old, , now]) => `${old}=${number(+now.toPrecision(12))}`),
       ...work,
@@ -595,6 +679,22 @@ export function desmosRows({
     ],
     names,
   };
+}
+
+/** the longest steps that still show each swing of a circuit, s */
+function beats(board: Board): number[] {
+  const all = board.parts.map((e) => e.c);
+  const least = (key: string) =>
+    Math.min(...all.flatMap((c) => (key in c.props ? [c.props[key]] : [])));
+  const swing = Math.sqrt(least("L") * least("C"));
+  return [
+    ...all.flatMap((c) => (c.type === "ac" ? [0.02 / c.props.f] : [])),
+    ...(swing < Infinity ? [0.1 * swing] : []),
+    // a motor and what it turns settle at K²/RJ
+    ...board.parts.flatMap(({ c, shaft }) =>
+      shaft && c.props.K ? [(0.1 * c.props.R * shaft.J) / c.props.K ** 2] : []
+    ),
+  ];
 }
 
 /**

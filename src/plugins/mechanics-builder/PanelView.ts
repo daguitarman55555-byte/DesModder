@@ -4,20 +4,32 @@
  */
 import { DStaticMathquillView } from "#components";
 import { mountToNode, unmountFromNode } from "#DCGView";
-import { PARTS, halfSize, latex, type Part } from "../../mechanics";
+import { COMPS, PARTS, halfSize, latex, type Part } from "../../mechanics";
+import {
+  CIRCUIT_KINDS,
+  CIRCUIT_NAMES,
+  CIRCUIT_SHELF,
+  circuitSample,
+  type CircuitKind,
+  type CircuitShelf,
+} from "./circuitKinds";
+import { circuitEquations } from "./circuitEquations";
 import { centreOf, draw } from "./drawing";
 import { KINDS, frameOf, sample, type Kind } from "./kinds";
 import {
   FOREVER,
   SEEN,
   SHELF,
+  canTurn,
   isBody,
   isFree,
   isGuide,
+  namesOf,
   trailOf,
   type ShelfType,
 } from "./model";
 import { PRESETS } from "./presets";
+import { amount } from "./symbols";
 import { LOCKED, Simulation } from "./Simulation";
 import { tracers } from "./trails";
 import type { Session } from "./Session";
@@ -90,8 +102,8 @@ const DOT = ".dcg-mq-dot-recurring";
 
 /** the small pictures of the kinds, CSS pixels. Each is drawn once, when it is first looked for */
 const PICTURE = { width: 104, height: 72 };
-const pictures = new Map<Kind, HTMLCanvasElement>();
-function pictureOf(kind: Kind) {
+const pictures = new Map<Kind | CircuitKind, HTMLCanvasElement>();
+function pictureOf(kind: Kind | CircuitKind) {
   let canvas = pictures.get(kind);
   if (canvas) return canvas;
   canvas = el("canvas");
@@ -105,11 +117,11 @@ function pictureOf(kind: Kind) {
   // drawn twice as large and made smaller, so that its lines are half as wide
   const k = 2;
   c.scale(fine / k, fine / k);
-  const [x, y, across] = frameOf(kind);
+  const [x, y, across] = "comp" in kind ? [0, 0, 1.35] : frameOf(kind);
   const up = (across * height) / width;
   draw(
     c,
-    new Simulation(sample(kind)),
+    new Simulation("comp" in kind ? circuitSample(kind) : sample(kind)),
     {
       left: x - across / 2,
       right: x + across / 2,
@@ -123,17 +135,23 @@ function pictureOf(kind: Kind) {
   return canvas;
 }
 
+type Shelved = ShelfType | CircuitShelf;
+const isCircuit = (type: Shelved): type is CircuitShelf =>
+  type in CIRCUIT_KINDS;
+const nameOf = (type: Shelved) =>
+  isCircuit(type) ? CIRCUIT_NAMES[type] : NAMES[type];
+
 export class PanelView {
   private readonly play = button("Play", () => this.session.toggle(), "main");
   private readonly undo = button("Undo", () => this.session.undo());
   private readonly told = el("p", "dsm-mechanics-told");
-  private readonly shelf = new Map<ShelfType, HTMLButtonElement>();
+  private readonly shelf = new Map<Shelved, HTMLButtonElement>();
   private readonly numbers = el("dl", "dsm-mechanics-numbers");
   private readonly part = el("section");
   private readonly place = el("p", "dsm-mechanics-place");
   private readonly choice = el("div", "dsm-mechanics-choice");
   /** the button whose kinds are shown */
-  private showing: ShelfType | null = null;
+  private showing: Shelved | null = null;
   private readonly equations = el("section");
   private readonly math = new Set<HTMLElement>();
   private open = false;
@@ -179,19 +197,22 @@ export class PanelView {
       button("Clear", () => session.clear())
     );
 
-    const shelf = el("div", "dsm-mechanics-shelf");
-    for (const type of SHELF) {
-      const b = button(NAMES[type], () => {
-        // the button of what is in hand puts it down
-        if (KINDS[type].includes(session.kind!)) session.take(null);
-        else this.offer(this.showing === type ? null : type);
-      });
-      b.setAttribute("aria-pressed", "false");
-      b.setAttribute("aria-haspopup", "dialog");
-      b.setAttribute("aria-expanded", "false");
-      this.shelf.set(type, b);
-      shelf.append(b);
-    }
+    const shelfOf = (types: readonly Shelved[]) => {
+      const shelf = el("div", "dsm-mechanics-shelf");
+      for (const type of types) {
+        const b = button(nameOf(type), () => {
+          // the button of what is in hand puts it down
+          if (this.inHand(type)) this.putDown();
+          else this.offer(this.showing === type ? null : type);
+        });
+        b.setAttribute("aria-pressed", "false");
+        b.setAttribute("aria-haspopup", "dialog");
+        b.setAttribute("aria-expanded", "false");
+        this.shelf.set(type, b);
+        shelf.append(b);
+      }
+      return shelf;
+    };
     this.choice.setAttribute("role", "dialog");
     this.choice.hidden = true;
     this.choice.addEventListener("keydown", (e) => {
@@ -203,7 +224,12 @@ export class PanelView {
     });
     window.addEventListener("pointerdown", this.onOutside, true);
     const parts = el("div", "dsm-mechanics-parts");
-    parts.append(shelf, this.choice);
+    parts.append(
+      shelfOf(SHELF),
+      el("h3", "", "Circuits and motors"),
+      shelfOf(CIRCUIT_SHELF),
+      this.choice
+    );
     this.told.setAttribute("role", "status");
 
     const world = el("section", "dsm-mechanics-fields");
@@ -254,8 +280,18 @@ export class PanelView {
     if (this.shelf.get(this.showing)?.contains(e.target)) return;
     this.offer(null);
   };
+  private inHand(type: Shelved) {
+    const { kind, electric } = this.session;
+    return isCircuit(type)
+      ? electric !== null && CIRCUIT_KINDS[type].includes(electric)
+      : kind !== null && KINDS[type].includes(kind);
+  }
+  private putDown() {
+    if (this.session.kind) this.session.take(null);
+    if (this.session.electric) this.session.takeElectric(null);
+  }
   /** shows every kind of a part with its picture, below the button; null: none */
-  private offer(type: ShelfType | null) {
+  private offer(type: Shelved | null) {
     this.showing = type;
     for (const [t, b] of this.shelf)
       b.setAttribute("aria-expanded", String(t === type));
@@ -264,13 +300,17 @@ export class PanelView {
       this.choice.replaceChildren();
       return;
     }
-    if (this.session.kind) this.session.take(null);
-    const cards = KINDS[type].map((kind) => {
+    this.putDown();
+    const kinds: readonly (Kind | CircuitKind)[] = isCircuit(type)
+      ? CIRCUIT_KINDS[type]
+      : KINDS[type];
+    const cards = kinds.map((kind) => {
       const card = button(
         "",
         () => {
           this.offer(null);
-          this.session.take(kind);
+          if ("comp" in kind) this.session.takeElectric(kind);
+          else this.session.take(kind);
         },
         "card"
       );
@@ -283,7 +323,7 @@ export class PanelView {
       card.append(picture, el("span", "", kind.name));
       return card;
     });
-    this.choice.setAttribute("aria-label", NAMES[type]);
+    this.choice.setAttribute("aria-label", nameOf(type));
     this.choice.replaceChildren(...cards);
     const from = this.shelf.get(type)!;
     this.choice.style.top = `${from.offsetTop + from.offsetHeight + 4}px`;
@@ -327,15 +367,12 @@ export class PanelView {
   private update(shape: boolean) {
     const { session } = this;
     this.play.textContent = session.playing ? "Pause" : "Play";
-    this.play.disabled = !session.machine.parts.length;
+    this.play.disabled = session.isEmpty;
     this.undo.disabled = !session.canUndo;
     if (this.told.textContent !== session.told)
       this.told.textContent = session.told;
     for (const [type, b] of this.shelf)
-      b.setAttribute(
-        "aria-pressed",
-        String(session.kind !== null && KINDS[type].includes(session.kind))
-      );
+      b.setAttribute("aria-pressed", String(this.inHand(type)));
     // numbers that change faster than ten times a second cannot be read
     const now = performance.now();
     if (shape || !session.playing || now - this.lastNumbers > 100) {
@@ -352,7 +389,7 @@ export class PanelView {
   private writeNumbers() {
     const { sim } = this.session;
     const rows: [string, string][] = [["Time", `${sim.t.toFixed(2)} s`]];
-    if (sim.sys.coords.length) {
+    if (!sim.still) {
       rows.push(["Energy", `${short(sim.energy)} J`]);
       if (sim.spent > 1e-9)
         rows.push(["Turned to heat", `${short(sim.spent)} J`]);
@@ -389,9 +426,63 @@ export class PanelView {
         `${sim.q[i].toFixed(3)} ${unit}, ${sim.w[i].toFixed(3)} ${unit}/s`,
       ]);
     });
+    rows.push(...this.electricNumbers());
     this.numbers.replaceChildren(
       ...rows.flatMap(([a, b]) => [el("dt", "", a), el("dd", "", b)])
     );
+  }
+
+  /** what the chosen part of the circuit does now */
+  private electricNumbers(): [string, string][] {
+    const { sim, chosen, currentIn } = this.session;
+    const wire = sim.machine.wires.some((w) => w.id === chosen);
+    if (wire) return [["Current", amount(Math.abs(currentIn(chosen!)), "A")]];
+    const c = sim.comp(chosen);
+    const e = c && sim.board.byId.get(c.id);
+    if (!c || !e || c.type === "joint" || c.type === "earth") return [];
+    const { board } = sim;
+    const watts = COMPS[c.type].pins.reduce(
+      (sum, _, k) => sum + board.into(e)[k] * board.V[e.n[k]],
+      0
+    );
+    const rows: [string, string][] = [];
+    if (c.type === "npn" || c.type === "nmos") {
+      const [first, second] = c.type === "npn" ? ["Base", "Collector"] : ["Gate", "Drain"]; // prettier-ignore
+      rows.push(
+        [`${first} voltage`, amount(board.v(e, 0, 2), "V")],
+        [`${second} voltage`, amount(board.v(e, 1, 2), "V")],
+        [`${first} current`, amount(e.base, "A")],
+        [`${second} current`, amount(e.i, "A")]
+      );
+    } else {
+      // a source's current is the one that it sends out of its +
+      const source = c.type === "battery" || c.type === "ac";
+      rows.push(
+        ["Voltage", amount(board.v(e), "V")],
+        ["Current", amount((source ? -1 : 1) * board.current(e), "A")]
+      );
+    }
+    rows.push(
+      watts < -1e-12
+        ? ["Gives", amount(-watts, "W")]
+        : ["Takes", amount(watts, "W")]
+    );
+    if (c.type === "capacitor")
+      rows.push(["Charge", amount(c.props.C * board.v(e), "C")]);
+    if (c.type === "lamp") rows.push(["Filament", `${Math.round(e.T)} K`]);
+    if (c.type === "fuse" && e.blown) rows.push(["Fuse", "melted"]);
+    if (c.type === "motor")
+      rows.push(
+        ["Turns at", `${short(e.om)} rad/s`],
+        ["Torque of the current", `${short(board.torque(e))} N·m`]
+      );
+    return rows;
+  }
+  private nameOfComp(id: string) {
+    const c = this.session.sim.comp(id);
+    if (!c) return "Wire";
+    const n = namesOf(this.session.machine.comps).get(id)?.[1];
+    return `${COMPS[c.type].name}${n === undefined ? "" : ` ${n}`}`;
   }
 
   /** where the middle of the chosen part is, above the equations */
@@ -419,7 +510,9 @@ export class PanelView {
       const centre = centreOf(sim, p);
       if (centre) text = `Centre: ${at(centre)}`;
     }
-    const name = p && this.nameOf(p);
+    const c = sim.comp(chosen);
+    if (c) text = `Centre: ${at([c.x, c.y])}`;
+    const name = p ? this.nameOf(p) : c && this.nameOfComp(c.id);
     this.place.replaceChildren(
       ...(name && text ? [el("b", "", name), ` ${text}`] : [])
     );
@@ -435,7 +528,7 @@ export class PanelView {
     this.refresh.length = 3;
     const p = session.sim.part(session.chosen);
     if (!p) {
-      this.part.replaceChildren();
+      this.part.replaceChildren(...this.electricPart());
       return;
     }
     const fields = el("div", "dsm-mechanics-fields");
@@ -505,6 +598,59 @@ export class PanelView {
     }
     if (rest.childElementCount) this.part.append(more);
     if (tracers(session.sim, p).length) this.part.append(this.trailOf(p));
+  }
+  /** the values of the chosen part of the circuit, and what can be done with it */
+  private electricPart(): HTMLElement[] {
+    const { session } = this;
+    const id = session.chosen;
+    const c = session.sim.comp(id);
+    if (id === null) return [];
+    const head = el("div", "dsm-mechanics-row");
+    const remove = button("Remove", () => session.remove());
+    remove.title = "Backspace";
+    head.append(el("h3", "", this.nameOfComp(id)));
+    if (c && c.type !== "joint") {
+      const turn = button("Turn", () => session.turn());
+      turn.title = "R";
+      head.append(turn);
+    }
+    head.append(remove);
+    if (!c) return [head];
+    const fields = el("div", "dsm-mechanics-fields");
+    if (c.type === "motor") fields.append(this.drivesOf(c.id));
+    for (const [key, spec] of Object.entries(COMPS[c.type].props)) {
+      // nothing is geared to a flywheel of its own
+      if (key === "ratio" && c.drives === undefined) continue;
+      fields.append(
+        this.field(
+          spec.label,
+          spec.unit,
+          () => session.sim.comp(c.id)?.props[key] ?? 0,
+          (v) => session.setComp(c.id, key, Math.max(spec.min ?? -Infinity, v))
+        )
+      );
+    }
+    if (c.type === "switch")
+      fields.append(
+        this.check("Closed", session.isClosed(c.id), (on) =>
+          session.pressSwitch(c.id, on)
+        )
+      );
+    return [head, fields];
+  }
+  private drivesOf(id: string) {
+    const { session } = this;
+    const row = el("label", "dsm-mechanics-field wide");
+    const select = el("select");
+    select.append(new Option("a flywheel of its own", ""));
+    for (const p of session.machine.parts)
+      if (canTurn(p)) select.append(new Option(this.nameOf(p), p.id));
+    select.value = session.sim.comp(id)?.drives ?? "";
+    select.addEventListener("change", () =>
+      session.setDrives(id, select.value || undefined)
+    );
+    row.append(el("span", "", "Turns"), select);
+    return row;
   }
   /** whether it leaves a trail, and how long that is seen */
   private trailOf(p: Part) {
@@ -579,8 +725,15 @@ export class PanelView {
   }
   /** what the equations hang on: they are written anew when this is another */
   private key() {
-    return this.open ? this.session.sim.sys : undefined;
+    if (!this.open) return undefined;
+    const { sim } = this.session;
+    // what a switch or a fuse opens changes them too
+    const now = circuitEquations(sim).join("\n");
+    if (this.seen?.sys !== sim.sys || this.seen.now !== now)
+      this.seen = { sys: sim.sys, now };
+    return this.seen;
   }
+  private seen?: { sys: unknown; now: string };
   private writeEquations() {
     this.written = this.key();
     this.forgetMath();
@@ -596,7 +749,7 @@ export class PanelView {
     this.equations.replaceChildren(head);
     if (!this.open) return;
     const { sys } = this.session.sim;
-    if (!sys.coords.length) {
+    if (this.session.sim.still) {
       this.equations.append(
         el(
           "p",
@@ -606,6 +759,8 @@ export class PanelView {
       );
       return;
     }
+    this.writeCircuit();
+    if (!sys.coords.length) return;
     const L = (
       ...[e, o]: [Parameters<typeof latex>[0], Parameters<typeof latex>[2]?]
     ) => latex(e, sys.printer, o);
@@ -666,6 +821,19 @@ export class PanelView {
     for (const i of sys.cyclic)
       this.equations.append(
         this.tex(`p_{${sys.coords[i].q}}=${L(sys.p[i])}=\\text{constant}`)
+      );
+  }
+
+  private writeCircuit() {
+    const lines = circuitEquations(this.session.sim);
+    if (!lines.length) return;
+    for (const line of lines)
+      this.equations.append(
+        line.startsWith("#")
+          ? el("h4", "", line.slice(1))
+          : line.startsWith("'")
+            ? el("p", "dsm-mechanics-note", line.slice(1))
+            : this.tex(line)
       );
   }
 }

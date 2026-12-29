@@ -2,7 +2,18 @@
  * What the builder keeps: the parts, where each coordinate starts, and what acts on the whole sheet.
  * Plain data, so that it can be saved, undone and compared. Everything that moves is in Simulation.ts.
  */
-import { PARTS, type Part, type RopeStop } from "../../mechanics";
+import {
+  COMPS,
+  PARTS,
+  isCompType,
+  joiner,
+  type Comp,
+  type CompType,
+  type Part,
+  type Pin,
+  type RopeStop,
+  type Wire,
+} from "../../mechanics";
 
 /** the parts that can be placed and drawn so far; the engine knows more (docs/MECHANICS_BUILDER_SPEC.md) */
 export const SHELF = [
@@ -27,8 +38,19 @@ export const isShelfType = (type: string): type is ShelfType =>
 /** where a coordinate is and how fast it goes, under `${part}:${slot}` */
 export type Start = Record<string, { q: number; w: number }>;
 
+/** a part of a circuit where it lies: its middle, and how many quarter turns to the left */
+export interface Placed extends Comp {
+  x: number;
+  y: number;
+  turn: number;
+  /** motor: the part that it turns; without one it has its own flywheel */
+  drives?: string;
+}
 export interface Machine {
   parts: Part[];
+  /** what is electric; its ids are c1, c2… and those of its wires w1, w2… */
+  comps: Placed[];
+  wires: Wire[];
   start: Start;
   /** gravity, m/s² */
   g: number;
@@ -48,6 +70,8 @@ export type Point = [number, number];
 
 export const emptyMachine = (): Machine => ({
   parts: [],
+  comps: [],
+  wires: [],
   start: {},
   g: 9.81,
   air: 0,
@@ -98,10 +122,10 @@ export const defaultsOf = (type: ShelfType): Record<string, number> => ({
   ...PLACES[type],
 });
 
-function freshId(parts: readonly Part[]) {
+function freshId(letter: string, taken: readonly { id: string }[]) {
   let n = 1;
-  while (parts.some((p) => p.id === `p${n}`)) n++;
-  return `p${n}`;
+  while (taken.some((p) => p.id === `${letter}${n}`)) n++;
+  return `${letter}${n}`;
 }
 
 /** the wheels of a free cart turn by themselves, so they weigh something */
@@ -119,7 +143,7 @@ export function addPart(
 ): Part {
   const part: Part = {
     ...extra,
-    id: freshId(machine.parts),
+    id: freshId("p", machine.parts),
     type,
     props: { ...defaultsOf(type), ...extra.props },
   };
@@ -148,12 +172,163 @@ export function removePart(machine: Machine, id: string) {
   }
   machine.parts = machine.parts.filter((p) => !gone.has(p.id));
   for (const id of gone) Reflect.deleteProperty(machine.trails, id);
+  for (const c of machine.comps)
+    if (c.drives !== undefined && gone.has(c.drives)) delete c.drives;
   machine.start = Object.fromEntries(
     Object.entries(machine.start).filter(
       ([key]) => !gone.has(key.split(":")[0])
     )
   );
   return gone;
+}
+
+// ---------------------------------------------------------------- circuits
+/** the grid that circuits lie on, m */
+export const STEP = 0.25;
+const TURNS = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+] as const;
+/** a place in a part's own drawing, in steps, on the page */
+export const placed = (c: Placed, x: number, y: number): Point => {
+  const [a, b] = TURNS[c.turn % 4];
+  return [c.x + STEP * (a * x - b * y), c.y + STEP * (b * x + a * y)];
+};
+export const pinAt = (c: Placed, k: number): Point =>
+  placed(c, ...COMPS[c.type].pins[k]);
+export const samePin = (a: Pin, b: Pin) => a[0] === b[0] && a[1] === b[1];
+
+export const compDefaults = (type: CompType): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(COMPS[type].props).map(([key, spec]) => [key, spec.def])
+  );
+export function addComp(
+  machine: Machine,
+  type: CompType,
+  [x, y]: Point,
+  extra: Partial<Omit<Placed, "id" | "type">> = {}
+): Placed {
+  const comp: Placed = {
+    turn: 0,
+    ...extra,
+    id: freshId("c", machine.comps),
+    type,
+    x,
+    y,
+    props: { ...compDefaults(type), ...extra.props },
+  };
+  machine.comps.push(comp);
+  return comp;
+}
+/** a wire between two pins; nothing where there is one already, or where both are one */
+export function addWire(machine: Machine, a: Pin, b: Pin): Wire | undefined {
+  const { wires } = machine;
+  if (samePin(a, b)) return undefined;
+  if (
+    wires.some(
+      (w) =>
+        (samePin(w.a, a) && samePin(w.b, b)) ||
+        (samePin(w.a, b) && samePin(w.b, a))
+    )
+  )
+    return undefined;
+  const wire = { id: freshId("w", wires), a, b };
+  wires.push(wire);
+  return wire;
+}
+/** takes a part of a circuit or a wire away. Joints that then join nothing go with it */
+export function removeElectric(machine: Machine, id: string) {
+  machine.comps = machine.comps.filter((c) => c.id !== id);
+  machine.wires = machine.wires.filter(
+    (w) => w.id !== id && w.a[0] !== id && w.b[0] !== id
+  );
+  tidyJoints(machine);
+}
+export function tidyJoints(machine: Machine) {
+  for (let again = true; again; ) {
+    const lone = machine.comps.find(
+      (c) =>
+        c.type === "joint" &&
+        machine.wires.filter((w) => w.a[0] === c.id || w.b[0] === c.id).length <
+          2
+    );
+    again = lone !== undefined;
+    if (!lone) return;
+    machine.comps = machine.comps.filter((c) => c !== lone);
+    machine.wires = machine.wires.filter(
+      (w) => w.a[0] !== lone.id && w.b[0] !== lone.id
+    );
+  }
+}
+/** what a motor can turn: what goes round an axle or rolls */
+export const canTurn = (p?: Part) =>
+  p?.type === "gear" ||
+  p?.type === "pulley" ||
+  p?.type === "rod" ||
+  (p?.type === "cart" && !isGuide(p));
+/** R₁, C₂: each kind of part is counted by itself. By id: the letter and the number */
+export function namesOf(comps: readonly Comp[]): Map<string, [string, number]> {
+  const count = new Map<string, number>();
+  return new Map(
+    comps.flatMap((c): [string, [string, number]][] => {
+      const { letter } = COMPS[c.type];
+      if (!letter) return [];
+      const n = (count.get(letter) ?? 0) + 1;
+      count.set(letter, n);
+      return [[c.id, [letter, n]]];
+    })
+  );
+}
+/**
+ * How much current each wire carries from its first end to its second. Ideal wires share it as they
+ * like where they make rings; here as equal wires would, by the least heat.
+ */
+export function wireCurrents(
+  wires: readonly Wire[],
+  into: (pin: Pin) => number
+): number[] {
+  const at = new Map<string, number>();
+  const pins: Pin[] = [];
+  const no = (p: Pin) => {
+    const key = p.join(".");
+    if (!at.has(key)) at.set(key, pins.push(p) - 1);
+    return at.get(key)!;
+  };
+  const ends = wires.map((w) => [no(w.a), no(w.b)] as const);
+  const n = pins.length;
+  const { find, join } = joiner(n);
+  for (const [a, b] of ends) join(a, b);
+  // the current that leaves the wires at each pin; Σ over the wires of (φᵢ − φⱼ) = −that
+  const out = pins.map(into);
+  const phi = new Float64Array(n);
+  const near: number[][] = pins.map(() => []);
+  for (const [a, b] of ends) {
+    near[a].push(b);
+    near[b].push(a);
+  }
+  // by conjugate gradients, which are exact after as many rounds as there are pins
+  const r = Float64Array.from(out, (x, i) => (find(i) === i ? 0 : -x));
+  const p = r.slice();
+  let rr = r.reduce((s, x) => s + x * x, 0);
+  const small = 1e-24 * rr;
+  for (let k = 0; k < 2 * n && rr > small && rr > 1e-40; k++) {
+    const Ap = p.map((x, i) =>
+      find(i) === i
+        ? 0
+        : near[i].reduce((s, j) => s + x - (find(j) === j ? 0 : p[j]), 0)
+    );
+    const a = rr / p.reduce((s, x, i) => s + x * Ap[i], 0);
+    for (let i = 0; i < n; i++) {
+      phi[i] += a * p[i];
+      r[i] -= a * Ap[i];
+    }
+    const next = r.reduce((s, x) => s + x * x, 0);
+    for (let i = 0; i < n; i++) p[i] = r[i] + (next / rr) * p[i];
+    rr = next;
+  }
+  return ends.map(([a, b]) => phi[a] - phi[b]);
 }
 
 // ---------------------------------------------------------------- reading what was saved
@@ -208,6 +383,7 @@ export function readMachine(text: string): Machine {
     again = lost !== undefined;
     if (lost) removePart(machine, lost.id);
   }
+  readCircuit(machine, raw);
   for (const [key, value] of Object.entries(record(raw.start))) {
     const { q, w } = record(value);
     if (
@@ -232,6 +408,47 @@ export function readMachine(text: string): Machine {
   )
     machine.view = raw.view as Machine["view"];
   return machine;
+}
+
+/** more than this many are not read */
+const MOST_COMPS = 400;
+function readCircuit(machine: Machine, raw: Record<string, unknown>) {
+  const { comps, parts } = machine;
+  const list = (x: unknown) => (Array.isArray(x) ? x.map(record) : []);
+  for (const c of list(raw.comps).slice(0, MOST_COMPS)) {
+    if (typeof c.id !== "string" || !/^c\d+$/.test(c.id)) continue;
+    if (typeof c.type !== "string" || !isCompType(c.type)) continue;
+    if (!finite(c.x) || !finite(c.y) || comps.some((o) => o.id === c.id))
+      continue;
+    const props = compDefaults(c.type);
+    for (const [key, value] of Object.entries(record(c.props)))
+      if (key in props && finite(value))
+        props[key] = Math.max(COMPS[c.type].props[key].min ?? -Infinity, value);
+    comps.push({
+      id: c.id,
+      type: c.type,
+      props,
+      x: c.x,
+      y: c.y,
+      turn: finite(c.turn) ? ((Math.round(c.turn) % 4) + 4) % 4 : 0,
+      ...(c.closed === true && { closed: true }),
+      ...(c.type === "motor" &&
+        canTurn(parts.find((p) => p.id === c.drives)) && {
+          drives: c.drives as string,
+        }),
+    });
+  }
+  const readPin = (x: unknown): Pin | undefined => {
+    const [id, k] = Array.isArray(x) ? (x as unknown[]) : [];
+    const c = comps.find((o) => o.id === id);
+    return c && typeof k === "number" && k in COMPS[c.type].pins
+      ? [c.id, k]
+      : undefined;
+  };
+  for (const w of list(raw.wires).slice(0, 4 * MOST_COMPS)) {
+    const [a, b] = [readPin(w.a), readPin(w.b)];
+    if (a && b) addWire(machine, a, b);
+  }
 }
 
 /**

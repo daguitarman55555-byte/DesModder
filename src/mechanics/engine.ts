@@ -693,7 +693,37 @@ export interface MagneticSpec {
   deps: number[];
 }
 
+/**
+ * A motor or generator of a circuit (circuit.ts), geared to something that turns. Its rotor is part of
+ * the machine; the current through it comes from the circuit, and stands in the equations as i.
+ */
+export interface Rotor {
+  id: string;
+  /** below its letters: M1 gives K_{M1} */
+  name: string;
+  /** what it turns: a gear, a pulley, the wheels of a cart, or a bar at its pivot */
+  on: string;
+  /** motor constant, N·m/A; turns for each turn of what it drives */
+  K: number;
+  ratio: number;
+  /** its rotor, a disk: kg, m; the friction in its bearing, N·m·s */
+  m: number;
+  r: number;
+  b: number;
+}
+/** a rotor in the equations */
+export interface Shafted {
+  id: string;
+  /** the name of the current */
+  current: string;
+  /** how fast it turns against its housing */
+  rate: Expr;
+  /** the same as numbers: Σ gain · q̇ₖ */
+  gains: [k: number, gain: number][];
+}
 export interface System {
+  /** motors of a circuit that turn something here */
+  rotors: Shafted[];
   coords: Coord[];
   params: Param[];
   number: Map<string, number>;
@@ -1640,6 +1670,7 @@ function build(
   const dry: DrySpec[] = [];
   const air: AirSpec[] = [];
   const forces = new Map<string, { e: Expr; latex: string }>();
+  const rotors: Shafted[] = [];
 
   let n = 0;
   // fixed things (pivots, guide channels) get no number: the sheets count bodies
@@ -2840,6 +2871,120 @@ function build(
         T: add(...T.slice(had[0])),
         V: add(...V.slice(had[1])),
       });
+  }
+
+  // ---- motors of a circuit: each rotor turns with what it is geared to
+  /** how fast it turns against what holds it, that holder's own turning, and the gearing to it */
+  const turning = (part: Part) => {
+    const at = (slot: string) =>
+      coords.find((c) => c.part === part.id && c.slot === slot);
+    const none = num(0);
+    switch (part.type) {
+      case "gear": {
+        const f = frames.get(part.id);
+        return f && { rate: rateSum(f.angle), holder: none, per: 1, back: 1 };
+      }
+      case "pulley": {
+        const free = at("turn");
+        const run = free ?? at("s");
+        return (
+          run && {
+            rate: sym(run.w),
+            holder: none,
+            per: free ? 1 : 1 / part.props.R,
+            back: 1,
+          }
+        );
+      }
+      // forwards is to the right, and there a wheel turns clockwise
+      case "cart": {
+        const [a, b, th] = [at("wa"), at("wb"), at("th")];
+        if (a && b && th)
+          // both wheels, through a differential: equal torques, and the mean of their speeds
+          return {
+            rate: sub(sym(th.w), mul(num(half), add(sym(a.w), sym(b.w)))),
+            holder: sym(th.w),
+            per: 1,
+            back: -1,
+          };
+        const x = at("x");
+        return (
+          x && {
+            rate: sym(x.w),
+            holder: none,
+            per: 1 / part.props.rw,
+            back: -1,
+          }
+        );
+      }
+      case "rod":
+      case "elastic": {
+        const th = at("th");
+        const holder = rateSum(holds(part));
+        return th && { rate: sub(sym(th.w), holder), holder, per: 1, back: 1 };
+      }
+      default:
+        return undefined;
+    }
+  };
+  for (const m of env.rotors ?? []) {
+    const part = parts.find((p) => p.id === m.on);
+    const t = part && turning(part);
+    if (!part || !t || t.rate.isZero()) continue;
+    const own: Part = { ...part, id: m.id };
+    const gear = m.ratio * t.per;
+    const rate =
+      gear === 1
+        ? t.rate
+        : mul(
+            derived(
+              own,
+              `n_{${m.name}}`,
+              gear,
+              "how much faster the motor turns than what it drives",
+              t.per === 1 ? "as chosen" : "turns for each metre"
+            ),
+            t.rate
+          );
+    const J = disk(own, `J_{${m.name}}`, m.m, m.r, "the motor's inertia");
+    const spin = add(t.holder, t.back < 0 ? neg(rate) : rate);
+    const energy = mul(num(half), J, sq(spin));
+    T.push(energy);
+    shares.push({ part: m.id, T: energy, V: num(0) });
+    const value = (key: string, v: number, label: string) =>
+      derived(own, `${key}_{${m.name}}`, v, label, "as chosen");
+    if (m.b) {
+      const b = value("b", m.b, "friction in the motor's bearing");
+      Dp.push(mul(num(half), b, sq(rate)));
+      Dpieces.push({ part: m.id, latex: `\\frac{1}{2}b_{${m.name}}\\omega_{${m.name}}^{2}` }); // prettier-ignore
+    }
+    const push = mul(
+      value("K", m.K, "motor constant"),
+      value("i", 0, "current through the motor")
+    );
+    const values = new Map(params.map((p) => [p.key, p.value]));
+    rotors.push({
+      id: m.id,
+      current: `i_{${m.name}}`,
+      rate,
+      gains: coords.flatMap((c, k): [number, number][] => {
+        const by = d(rate, c.w);
+        if (by.isZero()) return [];
+        const was = forces.get(c.q);
+        const e = mul(push, by);
+        forces.set(c.q, { e: was ? add(was.e, e) : e, latex: "" });
+        const gain = by.terms.reduce(
+          (sum, term) =>
+            sum +
+            Object.entries(term.m).reduce(
+              (x, [key, power]) => x * values.get(key)! ** power,
+              term.c[0] / term.c[1]
+            ),
+          0
+        );
+        return [[k, gain]];
+      }),
+    });
   }
 
   if (lifted) {
@@ -4067,7 +4212,10 @@ function build(
   const Le = add(Te, neg(Ve), ...extra);
 
   const force = coords.map((c) => forces.get(c.q)?.e ?? num(0));
-  const forceLatex = coords.map((c) => forces.get(c.q)?.latex ?? "0");
+  const forceLatex = coords.map((c) => {
+    const f = forces.get(c.q);
+    return f ? f.latex || latex(f.e, printer) : "0";
+  });
   const p = coords.map((c) => d(Le, c.w));
   const EL = coords.map((c, i) =>
     add(dt(p[i], coords), neg(dq(Le, c)), d(De, c.w))
@@ -4137,6 +4285,7 @@ function build(
     frameAngle,
     geared,
     drives,
+    rotors,
     locked,
     contacts,
     winches,

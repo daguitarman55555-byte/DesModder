@@ -2,9 +2,11 @@
  * A machine as ordinary rows of the graph, in a folder of their own: they run in plain Desmos, for
  * anyone, without this extension.
  */
-import { beyondDesmos, desmosRows } from "../../mechanics";
+import { beyondDesmos, beyondLinear, desmosRows } from "../../mechanics";
 import type { Calc } from "#globals";
 import type { ItemState } from "graph-state/state";
+import { namesOf } from "./model";
+import { outlineOf } from "./symbols";
 import type { Simulation } from "./Simulation";
 
 const FOLDER = "dsm-mechanics-builder";
@@ -27,9 +29,8 @@ export function namesIn(items: readonly ItemState[]): Set<string> {
 
 /** Puts them there, in place of those it put there before. Returns what to tell */
 export function sendToGraph(calc: Calc, sim: Simulation): string {
-  if (!sim.sys.coords.length)
-    return "Nothing moves yet, so there is nothing to send.";
-  const beyond = beyondDesmos(sim.sys);
+  if (sim.still) return "Nothing moves yet, so there is nothing to send.";
+  const beyond = [...beyondDesmos(sim.sys), ...beyondLinear(sim.board)];
   if (beyond.length) return `Desmos rows cannot hold ${beyond.join("; ")}.`;
   const state = calc.getState();
   const others = state.expressions.list.filter(
@@ -43,6 +44,13 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
     w: sim.w,
     parts: sim.machine.parts,
     taken: namesIn(others),
+    ...(!sim.board.empty && {
+      circuit: {
+        board: sim.board,
+        names: namesOf(sim.machine.comps),
+        ...outlineOf(sim),
+      },
+    }),
   });
   if (!rows) return "There are too many moving parts for Desmos rows.";
   const [step] = rows.list[rows.list.length - 1].split("=");
@@ -75,7 +83,12 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
     sim.machine.parts.some((p) => p.type === "pulley")
       ? " Hits are not in them: there, things go through each other."
       : "";
-  return mine
-    ? `${rows.list.length} rows are in the folder “Mechanics”. The play button of the ticker, on top of the list, runs them in slow motion.${hits}`
-    : `${rows.list.length} rows are in the folder “Mechanics”. Your graph has a ticker of its own, so press the arrow on the last row to go on.${hits}`;
+  const fixed = sim.board.empty
+    ? ""
+    : " The circuit's values are worked into its numbers, with switches as they are now.";
+  return `${
+    mine
+      ? `${rows.list.length} rows are in the folder “Mechanics”. The play button of the ticker, on top of the list, runs them in slow motion.${hits}`
+      : `${rows.list.length} rows are in the folder “Mechanics”. Your graph has a ticker of its own, so press the arrow on the last row to go on.${hits}`
+  }${fixed}`;
 }

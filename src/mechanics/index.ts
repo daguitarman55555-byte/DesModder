@@ -13,5 +13,7 @@ export * from "./stiff";
 export * from "./pulley";
 export * from "./gears";
 export * from "./curve";
+export * from "./circuit";
+export * from "./circuit-rows";
 export * as Matter from "./matter";
 export * from "./desmos-rows";

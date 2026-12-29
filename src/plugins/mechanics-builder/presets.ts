@@ -1,5 +1,13 @@
 /** The examples: the mock-up's own that are made of the parts there are so far, with its numbers. */
-import { addPart, emptyMachine, type Machine } from "./model";
+import type { CompType } from "../../mechanics";
+import {
+  addComp,
+  addPart,
+  addWire,
+  emptyMachine,
+  type Machine,
+  type Placed,
+} from "./model";
 import { Simulation } from "./Simulation";
 
 const chain = (angles: number[], l: number, y: number) => (m: Machine) => {
@@ -12,6 +20,28 @@ const chain = (angles: number[], l: number, y: number) => (m: Machine) => {
       { th }
     );
 };
+
+/** parts of a circuit: what, where, how many quarter turns, and more of it */
+type Listed = [
+  type: CompType,
+  x: number,
+  y: number,
+  turn?: number,
+  more?: Partial<Omit<Placed, "id" | "type">>,
+];
+/** puts them down and joins them: "1.0 2.1" is a wire from the first one's first pin to the second's other */
+function wire(m: Machine, list: Listed[], wires: string) {
+  const ids = list.map(
+    ([type, x, y, turn = 0, more]) => addComp(m, type, [x, y], { turn, ...more }).id
+  ); // prettier-ignore
+  for (const w of wires.split(",")) {
+    const [a, b] = w
+      .trim()
+      .split(" ")
+      .map((s) => s.split(".").map(Number));
+    addWire(m, [ids[a[0] - 1], a[1]], [ids[b[0] - 1], b[1]]);
+  }
+}
 
 export const PRESETS: { name: string; make: () => Machine }[] = [
   {
@@ -245,6 +275,168 @@ export const PRESETS: { name: string; make: () => Machine }[] = [
         ],
         props: { L0: 0 },
       });
+    },
+  },
+  {
+    name: "Battery, switch and lamp",
+    view: [-2.2, 2.2, -0.4, 2.9],
+    build: (m: Machine) =>
+      wire(
+        m,
+        [
+          ["battery", -1.25, 1.25, 3],
+          ["switch", 0, 2.25],
+          ["lamp", 1.25, 1.25, 3],
+          ["ammeter", 0, 0.25, 2],
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 4.0, 4.1 1.1"
+      ),
+  },
+  {
+    name: "Coil and capacitor swinging",
+    view: [-2.8, 3, -0.5, 3],
+    build: (m: Machine) =>
+      wire(
+        m,
+        [
+          ["capacitor", -1.75, 1.25, 3, { props: { C: 0.02, v0: 9 } }],
+          ["switch", 0, 2.25, 0, { closed: true }],
+          ["inductor", 1.25, 1.25, 3, { props: { L: 0.5, r: 0.3 } }],
+          ["voltmeter", -0.25, 1.25, 3],
+          ["joint", -0.25, 0.25],
+          ["joint", -1.75, 2.25],
+        ],
+        "1.0 6.0, 6.0 2.0, 2.1 3.0, 3.1 5.0, 5.0 1.1, 4.0 6.0, 4.1 5.0"
+      ),
+  },
+  {
+    name: "Alternating voltage through a diode",
+    view: [-2.4, 3.4, -0.5, 3.1],
+    build: (m: Machine) =>
+      wire(
+        m,
+        [
+          ["ac", -1.5, 1.25, 3],
+          ["diode", -0.5, 2.25],
+          ["capacitor", 0.5, 1.25, 3],
+          ["resistor", 2, 1.25, 3, { props: { R: 50 } }],
+          ["joint", 0.5, 2.25],
+          ["joint", 0.5, 0.25],
+        ],
+        "1.0 2.0, 2.1 5.0, 5.0 3.0, 5.0 4.0, 4.1 6.0, 3.1 6.0, 6.0 1.1"
+      ),
+  },
+  {
+    name: "Transistor that lights an LED",
+    view: [-2.8, 2.8, -0.6, 3.6],
+    build: (m: Machine) =>
+      wire(
+        m,
+        [
+          ["battery", -2, 1.5, 3],
+          ["button", -1, 2.75],
+          ["resistor", 0, 1.75, 3, { props: { R: 1000 } }],
+          ["npn", 1.25, 1, 0, { props: { beta: 400 } }],
+          ["led", 1.25, 2.25, 3],
+          ["resistor", 1.25, 3.25, 3, { props: { R: 330 } }],
+          ["earth", 1.25, 0],
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 4.0, 4.1 5.1, 5.0 6.1, 6.0 1.0, 4.2 7.0, 7.0 1.1"
+      ),
+  },
+  {
+    name: "Motor that winds up a weight",
+    view: [-3.2, 2.6, -0.6, 5],
+    build: (m: Machine) => {
+      const p = addPart(
+        m,
+        "pulley",
+        { props: { x: 1, y: 3.5, R: 0.4, m1: 1, m2: 2, l1: 0.8, l2: 2.8 } },
+        { s: 0 }
+      );
+      addPart(m, "ground", { props: { y: 0 } });
+      wire(
+        m,
+        [
+          ["battery", -2.5, 2.5, 3, { props: { eps: 12 } }],
+          ["switch", -1.75, 3.5, 0, { closed: true }],
+          ["motor", -0.75, 2.5, 3, { drives: p.id, props: { K: 0.3, R: 4.3, ratio: 15, mf: 0.1, rf: 0.03 } }], // prettier-ignore
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 1.1"
+      );
+    },
+  },
+  {
+    name: "Motor driving a train of gears",
+    view: [-3, 3, -0.4, 4.4],
+    build: (m: Machine) => {
+      const small = addPart(m, "gear", {
+        props: { x: -0.7, y: 3, r: 0.3, m: 0.3, b: 0.01 },
+      });
+      addPart(m, "gear", { props: { x: 0.4, y: 3, r: 0.8, m: 2, b: 0.05 } });
+      addPart(m, "gear", { props: { x: 1.7, y: 3, r: 0.5, m: 0.8, b: 0.02 } });
+      wire(
+        m,
+        [
+          ["battery", -2.25, 1.5, 3],
+          ["motor", -0.75, 1.5, 3, { drives: small.id }],
+          ["ammeter", -1.5, 0.5, 2],
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 1.1"
+      );
+    },
+  },
+  {
+    name: "Electric cart",
+    view: [-3.5, 6.5, -1, 4.2],
+    build: (m: Machine) => {
+      addPart(m, "ground", {
+        line: [
+          [-3, 0],
+          [-1.5, 0],
+          [0, 0],
+          [1.5, 0],
+          [4, 0.5],
+          [6, 0.5],
+        ],
+        props: { before: 1, after: 1, mu: 0.9, e: 0 },
+      });
+      const c = addPart(
+        m,
+        "cart",
+        { props: { free: 1, mw: 0.2, M: 2 } },
+        { x: -2, y: 0.52, th: 0, wa: 0, wb: 0 }
+      );
+      wire(
+        m,
+        [
+          ["battery", -0.5, 3, 3],
+          ["switch", 0.25, 3.75, 0, { closed: true }],
+          ["motor", 1, 3, 3, { drives: c.id, props: { K: 0.3 } }],
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 1.1"
+      );
+    },
+  },
+  {
+    name: "Falling weight that lights a lamp",
+    view: [-3, 3, -0.6, 5],
+    build: (m: Machine) => {
+      const p = addPart(
+        m,
+        "pulley",
+        { props: { x: 1.2, y: 3.6, R: 0.3, m1: 4, m2: 0.2, l1: 0.6, l2: 3 } },
+        { s: 0 }
+      );
+      addPart(m, "ground", { props: { y: 0 } });
+      wire(
+        m,
+        [
+          ["motor", -0.75, 2, 3, { drives: p.id, props: { K: 0.4, ratio: 4, mf: 0.1, rf: 0.05 } }], // prettier-ignore
+          ["lamp", -2, 2, 3, { props: { P: 8, V: 9 } }],
+        ],
+        "1.0 2.0, 1.1 2.1"
+      );
     },
   },
 ].map(({ name, view, build }) => ({

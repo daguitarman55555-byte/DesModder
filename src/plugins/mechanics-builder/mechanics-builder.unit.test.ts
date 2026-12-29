@@ -387,7 +387,9 @@ describe("in motion", () => {
       run(sim, 10);
       expect(sim.stuck).toBeUndefined();
       expect(sim.t).toBeCloseTo(10, 1);
-      expect(Math.abs(sim.balance) / size).toBeLessThan(1e-3);
+      // what went through a circuit, from a battery or a generator, is in the books as well
+      const passed = size + sim.board.given + sim.board.heat;
+      expect(Math.abs(sim.balance) / passed).toBeLessThan(1e-3);
     }
   );
 

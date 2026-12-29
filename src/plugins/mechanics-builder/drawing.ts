@@ -16,9 +16,18 @@ import {
   toothAngles,
   type Part,
 } from "../../mechanics";
-import { isFree, isRail, isBob, isGuide, type Point } from "./model";
+import {
+  isFree,
+  isRail,
+  isBob,
+  isGuide,
+  type Placed,
+  type Point,
+} from "./model";
 import { shapeOf, type Simulation } from "./Simulation";
+import { paintCircuit, paintHeld, type Paper } from "./symbols";
 import { strength, type Trail } from "./trails";
+import type { Flow } from "./wiring";
 
 const INK = "#1a1a1a";
 const METAL = "#8a8a8a";
@@ -41,6 +50,10 @@ export interface Look {
   trails: ReadonlyMap<string, Trail>;
   /** the pointer, while a tool is in hand */
   ghost?: { from: readonly Point[]; to: Point };
+  /** the charges on their way through the wires */
+  flow?: Flow;
+  /** a part of a circuit that is still in the hand */
+  held?: Placed;
   /** without names and values: for the small pictures in the panel */
   plain?: boolean;
 }
@@ -794,6 +807,10 @@ export function draw(
         14
       );
   }
+
+  const paper: Paper = { px, scale: sx, ink: INK, marked: CHOSEN, font: FONT };
+  paintCircuit(c, sim, paper, look);
+  if (look.held) paintHeld(c, paper, look.held);
 
   // a hand's spring, from what it holds to the pointer
   const grip = sim.held;

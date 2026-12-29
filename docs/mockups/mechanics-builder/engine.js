@@ -27,7 +27,10 @@ var MechEngine = (() => {
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
     Atoms: () => atoms_exports,
+    Board: () => Board,
+    COMPS: () => COMPS,
     DD: () => dd_exports,
+    Element: () => Element,
     Expr: () => Expr,
     FAR: () => FAR,
     MAG_CORE: () => MAG_CORE,
@@ -42,8 +45,10 @@ var MechEngine = (() => {
     add: () => add2,
     airTerms: () => airTerms,
     beyondDesmos: () => beyondDesmos,
+    beyondLinear: () => beyondLinear,
     blockSize: () => blockSize,
     bobSize: () => bobSize,
+    circuitStep: () => circuitStep,
     closest: () => closest,
     compile: () => compile,
     contactNumbers: () => contactNumbers,
@@ -73,6 +78,9 @@ var MechEngine = (() => {
     hitDamping: () => hitDamping,
     impact: () => impact,
     impulse: () => impulse,
+    isCompType: () => isCompType,
+    joiner: () => joiner,
+    junction: () => junction,
     keepWound: () => keepWound,
     latex: () => latex,
     modes: () => modes,
@@ -86,6 +94,7 @@ var MechEngine = (() => {
     pulleyRange: () => pulleyRange,
     regear: () => regear,
     rk4: () => rk4,
+    rotorInertia: () => rotorInertia,
     scale: () => scale,
     seatGear: () => seatGear,
     sin: () => sin,
@@ -4078,7 +4087,7 @@ var MechEngine = (() => {
     const V = VAPOUR[id];
     if (!V || !(P2 > 0) || !(T > 0)) return void 0;
     const a2 = MATERIALS[id];
-    const [M2, cv, D] = V;
+    const [M2, cv, D2] = V;
     const dc = a2.c - cv;
     const A2 = a2.Lf + dc * a2.Tm;
     const p =
@@ -4091,7 +4100,7 @@ var MechEngine = (() => {
       p,
       L: A2 - dc * T,
       rate:
-        ((M2 * h) / (29.1 * (214e-7 / D) ** (2 / 3))) * -Math.log(1 - share),
+        ((M2 * h) / (29.1 * (214e-7 / D2) ** (2 / 3))) * -Math.log(1 - share),
     };
   }
   function boiling(id, P2) {
@@ -4407,9 +4416,9 @@ var MechEngine = (() => {
   function atan2(y, x) {
     const t0 = [Math.atan2(toNumber(y), toNumber(x)), 0];
     const [s, c] = sincos(t0);
-    const num2 = sub(mul(y, c), mul(x, s));
+    const num3 = sub(mul(y, c), mul(x, s));
     const den = add(mul(x, c), mul(y, s));
-    return add(t0, div(num2, den));
+    return add(t0, div(num3, den));
   }
 
   // src/mechanics/engine.ts
@@ -5647,6 +5656,7 @@ var MechEngine = (() => {
     const dry = [];
     const air = [];
     const forces = /* @__PURE__ */ new Map();
+    const rotors = [];
     let n = 0;
     for (const part of parts)
       if (
@@ -6794,6 +6804,120 @@ var MechEngine = (() => {
           T: add2(...T.slice(had[0])),
           V: add2(...V.slice(had[1])),
         });
+    }
+    const turning = (part) => {
+      const at2 = (slot) =>
+        coords.find((c) => c.part === part.id && c.slot === slot);
+      const none = num(0);
+      switch (part.type) {
+        case "gear": {
+          const f = frames.get(part.id);
+          return f && { rate: rateSum(f.angle), holder: none, per: 1, back: 1 };
+        }
+        case "pulley": {
+          const free = at2("turn");
+          const run = free ?? at2("s");
+          return (
+            run && {
+              rate: sym(run.w),
+              holder: none,
+              per: free ? 1 : 1 / part.props.R,
+              back: 1,
+            }
+          );
+        }
+        case "cart": {
+          const [a2, b, th] = [at2("wa"), at2("wb"), at2("th")];
+          if (a2 && b && th)
+            return {
+              rate: sub2(sym(th.w), mul2(num(half), add2(sym(a2.w), sym(b.w)))),
+              holder: sym(th.w),
+              per: 1,
+              back: -1,
+            };
+          const x = at2("x");
+          return (
+            x && {
+              rate: sym(x.w),
+              holder: none,
+              per: 1 / part.props.rw,
+              back: -1,
+            }
+          );
+        }
+        case "rod":
+        case "elastic": {
+          const th = at2("th");
+          const holder = rateSum(holds(part));
+          return (
+            th && { rate: sub2(sym(th.w), holder), holder, per: 1, back: 1 }
+          );
+        }
+        default:
+          return void 0;
+      }
+    };
+    for (const m2 of env.rotors ?? []) {
+      const part = parts.find((p2) => p2.id === m2.on);
+      const t = part && turning(part);
+      if (!part || !t || t.rate.isZero()) continue;
+      const own = { ...part, id: m2.id };
+      const gear = m2.ratio * t.per;
+      const rate =
+        gear === 1
+          ? t.rate
+          : mul2(
+              derived(
+                own,
+                `n_{${m2.name}}`,
+                gear,
+                "how much faster the motor turns than what it drives",
+                t.per === 1 ? "as chosen" : "turns for each metre"
+              ),
+              t.rate
+            );
+      const J = disk(own, `J_{${m2.name}}`, m2.m, m2.r, "the motor's inertia");
+      const spin = add2(t.holder, t.back < 0 ? neg2(rate) : rate);
+      const energy = mul2(num(half), J, sq(spin));
+      T.push(energy);
+      shares.push({ part: m2.id, T: energy, V: num(0) });
+      const value = (key, v, label) =>
+        derived(own, `${key}_{${m2.name}}`, v, label, "as chosen");
+      if (m2.b) {
+        const b = value("b", m2.b, "friction in the motor's bearing");
+        Dp.push(mul2(num(half), b, sq(rate)));
+        Dpieces.push({
+          part: m2.id,
+          latex: `\\frac{1}{2}b_{${m2.name}}\\omega_{${m2.name}}^{2}`,
+        });
+      }
+      const push = mul2(
+        value("K", m2.K, "motor constant"),
+        value("i", 0, "current through the motor")
+      );
+      const values = new Map(params.map((p2) => [p2.key, p2.value]));
+      rotors.push({
+        id: m2.id,
+        current: `i_{${m2.name}}`,
+        rate,
+        gains: coords.flatMap((c, k) => {
+          const by = d(rate, c.w);
+          if (by.isZero()) return [];
+          const was = forces.get(c.q);
+          const e = mul2(push, by);
+          forces.set(c.q, { e: was ? add2(was.e, e) : e, latex: "" });
+          const gain = by.terms.reduce(
+            (sum, term) =>
+              sum +
+              Object.entries(term.m).reduce(
+                (x, [key, power]) => x * values.get(key) ** power,
+                term.c[0] / term.c[1]
+              ),
+            0
+          );
+          return [[k, gain]];
+        }),
+      });
     }
     if (lifted) {
       const Lg = add2(...T, neg2(add2(...V)), ...extra);
@@ -7962,7 +8086,10 @@ var MechEngine = (() => {
     const De = add2(...Dp);
     const Le = add2(Te, neg2(Ve), ...extra);
     const force = coords.map((c) => forces.get(c.q)?.e ?? num(0));
-    const forceLatex = coords.map((c) => forces.get(c.q)?.latex ?? "0");
+    const forceLatex = coords.map((c) => {
+      const f = forces.get(c.q);
+      return f ? f.latex || latex(f.e, printer) : "0";
+    });
     const p = coords.map((c) => d(Le, c.w));
     const EL = coords.map((c, i) =>
       add2(dt(p[i], coords), neg2(dq(Le, c)), d(De, c.w))
@@ -8029,6 +8156,7 @@ var MechEngine = (() => {
       frameAngle,
       geared,
       drives,
+      rotors,
       locked,
       contacts,
       winches,
@@ -9598,7 +9726,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       mode: [],
       z: new Float64Array(n),
     };
-    const ways = dry.map((s) => {
+    const ways2 = dry.map((s) => {
       const a2 = new Float64Array(n);
       a2[s.i] -= s.reach;
       for (const j of s.minus) a2[j] += s.reach * (s.share ?? 1);
@@ -9611,7 +9739,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const dryScratch = dryRoom(dry.length);
     const modes2 = new Float64Array(dry.length);
     const rub2 = (q, w, z) => {
-      dry.forEach((_, k) => solveFor(ways[k], swept[k]));
+      dry.forEach((_, k) => solveFor(ways2[k], swept[k]));
       loadFn(q, w, p, loadOut);
       for (let k = 0; k < dry.length; k++) modes2[k] = modeOf(k, w);
       rubbed.F = dryNumbers(
@@ -9960,7 +10088,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         dry,
         dry.map((_, k) => mode[k] ?? 0),
         loadsOf(loadExprs.length ? ddLoadFn(q, w) : []),
-        ways.map((a2) => solve2(Array.from(a2, (x) => [-x, 0]))),
+        ways2.map((a2) => solve2(Array.from(a2, (x) => [-x, 0]))),
         z,
         w
       );
@@ -10971,6 +11099,1208 @@ return true;`
     }
   };
 
+  // src/mechanics/circuit.ts
+  var GAMMA = 2 - Math.SQRT2;
+  var D = GAMMA / 2;
+  var B0 = Math.SQRT2 / 4;
+  var LEFT = (3 * GAMMA * GAMMA - 4 * GAMMA + 2) / (6 * (2 - GAMMA));
+  var ERR = 5e-6;
+  var FINEST = 12;
+  var AFTER_SWITCH = 7;
+  var VT = 0.025852;
+  var ROOM = 300;
+  var HOT = 2700;
+  var CLOSED = 1e3;
+  var OPEN = 1e-12;
+  var BREAKS = 3e3;
+  var ARC = 25;
+  var DIES = 0.05;
+  var num2 = (label, unit2, def, min = 0) => ({
+    label,
+    unit: unit2,
+    def,
+    min,
+  });
+  var TWO = [
+    [-2, 0],
+    [2, 0],
+  ];
+  var THREE = [
+    [-2, 0],
+    [0, 2],
+    [0, -2],
+  ];
+  var COMPS = {
+    battery: {
+      name: "Battery",
+      pins: TWO,
+      letter: "\u03B5",
+      props: {
+        eps: num2("voltage", "V", 9, -1e6),
+        r: num2("internal resistance", "\u03A9", 0.2, 1e-3),
+      },
+    },
+    ac: {
+      name: "AC source",
+      pins: TWO,
+      letter: "\u03B5",
+      props: {
+        eps: num2("peak voltage", "V", 9),
+        f: num2("frequency", "Hz", 1),
+        r: num2("internal resistance", "\u03A9", 0.2, 1e-3),
+      },
+    },
+    resistor: {
+      name: "Resistor",
+      pins: TWO,
+      letter: "R",
+      props: { R: num2("resistance", "\u03A9", 10, 1e-3) },
+    },
+    lamp: {
+      name: "Lamp",
+      pins: TWO,
+      letter: "H",
+      props: {
+        P: num2("rated power", "W", 5, 1e-3),
+        V: num2("rated voltage", "V", 9, 0.01),
+      },
+    },
+    fuse: {
+      name: "Fuse",
+      pins: TWO,
+      letter: "F",
+      props: { I: num2("rated current", "A", 2, 1e-6) },
+    },
+    capacitor: {
+      name: "Capacitor",
+      pins: TWO,
+      letter: "C",
+      props: {
+        C: num2("capacitance", "F", 0.05, 1e-12),
+        v0: num2("starting voltage", "V", 0, -1e6),
+      },
+    },
+    inductor: {
+      name: "Coil",
+      pins: TWO,
+      letter: "L",
+      props: {
+        L: num2("inductance", "H", 1, 1e-9),
+        r: num2("wire resistance", "\u03A9", 0.1),
+      },
+    },
+    switch: { name: "Switch", pins: TWO, letter: "S", props: {} },
+    button: { name: "Push button", pins: TWO, letter: "S", props: {} },
+    relay: {
+      name: "Relay",
+      // its coil, then the arm, where the arm rests on when pulled, and where it rests otherwise
+      pins: [
+        [-2, 1],
+        [-2, -1],
+        [2, 0],
+        [2, 1],
+        [2, -1],
+      ],
+      letter: "K",
+      props: {
+        R: num2("coil resistance", "\u03A9", 50, 1e-3),
+        L: num2("coil inductance", "H", 0.5, 1e-9),
+        on: num2("pulls in at", "A", 0.05, 1e-9),
+        off: num2("lets go at", "A", 0.02),
+      },
+    },
+    diode: {
+      name: "Diode",
+      pins: TWO,
+      letter: "D",
+      props: {
+        Is: num2("saturation current", "A", 1e-12, 1e-30),
+        n: num2("ideality", "", 1, 0.5),
+      },
+    },
+    led: {
+      name: "LED",
+      pins: TWO,
+      letter: "D",
+      props: {
+        nm: num2("wavelength", "nm", 625, 200),
+        I: num2("rated current", "A", 0.02, 1e-6),
+      },
+    },
+    npn: {
+      name: "NPN transistor",
+      pins: THREE,
+      letter: "Q",
+      props: {
+        beta: num2("current gain", "", 150, 1),
+        Is: num2("saturation current", "A", 1e-14, 1e-30),
+      },
+    },
+    nmos: {
+      name: "MOSFET",
+      pins: THREE,
+      letter: "Q",
+      props: {
+        Vt: num2("threshold", "V", 2, -100),
+        k: num2("strength", "A/V\xB2", 0.5, 1e-9),
+      },
+    },
+    ammeter: { name: "Ammeter", pins: TWO, letter: "A", props: {} },
+    voltmeter: { name: "Voltmeter", pins: TWO, letter: "V", props: {} },
+    motor: {
+      name: "Motor",
+      pins: TWO,
+      letter: "M",
+      props: {
+        K: num2("motor constant K", "N\xB7m/A", 0.3),
+        R: num2("winding resistance", "\u03A9", 1, 1e-3),
+        L: num2("winding inductance", "H", 0.01, 1e-9),
+        ratio: num2("turns per turn of what it drives", "", 1, -1e4),
+        mf: num2("rotor and flywheel: mass", "kg", 0.5, 1e-6),
+        rf: num2("rotor and flywheel: radius", "m", 0.1, 1e-4),
+        b: num2("bearing friction", "N\xB7m\xB7s", 5e-4),
+      },
+    },
+    earth: { name: "Earth", pins: [[0, 1]], letter: "", props: {} },
+    joint: { name: "Joint", pins: [[0, 0]], letter: "", props: {} },
+  };
+  var isCompType = (type) => Object.prototype.hasOwnProperty.call(COMPS, type);
+  var rotorInertia = ({ props }) => (props.mf * props.rf ** 2) / 2;
+  var LARGEST = 1e3;
+  var Matrix = class {
+    constructor(n) {
+      this.n = n;
+      this.swapped = false;
+      this.a = new Float64Array(n * n);
+      this.lu = new Float64Array(n * n);
+      this.s = new Float64Array(n);
+      this.sum = new Float64Array(n);
+      this.swap = new Int32Array(n);
+    }
+    clear() {
+      this.a.fill(0);
+      this.s.fill(0);
+    }
+    /** false where there is no answer */
+    factor() {
+      this.swapped = !this.plainly();
+      return !this.swapped || this.swapping();
+    }
+    plainly() {
+      const { n, a: a2, lu, s, sum } = this;
+      lu.set(a2);
+      sum.set(s);
+      for (let i = 0; i < n; i++) {
+        const at2 = i * n;
+        for (let k = 0; k < i; k++) {
+          if (!lu[at2 + k]) continue;
+          const f = (lu[at2 + k] /= lu[k * n + k]);
+          if (!(Math.abs(f) <= LARGEST)) return false;
+          for (let j = k + 1; j < n; j++) lu[at2 + j] -= f * lu[k * n + j];
+          sum[i] -= f * sum[k];
+        }
+        let plain = sum[i] >= 0;
+        let pivot = sum[i];
+        for (let j = i + 1; j < n; j++) {
+          if (lu[at2 + j] > 0) plain = false;
+          pivot -= lu[at2 + j];
+        }
+        if (plain) lu[at2 + i] = pivot;
+        if (!(Math.abs(lu[at2 + i]) > 1e-300)) return false;
+      }
+      return true;
+    }
+    swapping() {
+      const { n, a: a2, lu, swap } = this;
+      lu.set(a2);
+      for (let k = 0; k < n; k++) {
+        let r = k;
+        for (let i = k + 1; i < n; i++)
+          if (Math.abs(lu[i * n + k]) > Math.abs(lu[r * n + k])) r = i;
+        swap[k] = r;
+        if (r !== k)
+          for (let j = 0; j < n; j++) {
+            const t = lu[k * n + j];
+            lu[k * n + j] = lu[r * n + j];
+            lu[r * n + j] = t;
+          }
+        const d2 = lu[k * n + k];
+        if (!(Math.abs(d2) > 1e-300)) return false;
+        for (let i = k + 1; i < n; i++) {
+          const f = (lu[i * n + k] /= d2);
+          if (f)
+            for (let j = k + 1; j < n; j++) lu[i * n + j] -= f * lu[k * n + j];
+        }
+      }
+      return true;
+    }
+    solve(x) {
+      const { n, lu, swap } = this;
+      if (this.swapped)
+        for (let k = 0; k < n; k++) {
+          const t = x[k];
+          x[k] = x[swap[k]];
+          x[swap[k]] = t;
+        }
+      for (let i = 1; i < n; i++)
+        for (let j = 0; j < i; j++) x[i] -= lu[i * n + j] * x[j];
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = i + 1; j < n; j++) x[i] -= lu[i * n + j] * x[j];
+        x[i] /= lu[i * n + i];
+      }
+    }
+  };
+  var expo = (x) => (x > 80 ? Math.exp(80) * (x - 79) : Math.exp(x));
+  function soft(v, old, nvt, Is) {
+    const vc = nvt * Math.log(nvt / (Math.SQRT2 * Is));
+    if (!(v > vc) || Math.abs(v - old) <= 2 * nvt) return v;
+    return old > 0
+      ? old + nvt * Math.log(Math.max(1e-3, 1 + (v - old) / nvt))
+      : nvt * Math.log(Math.max(v / nvt, 1.0001));
+  }
+  function fetGate(v, old, Vt) {
+    const hi = Math.abs(2 * (old - Vt)) + 2;
+    const lo = hi / 2 + 2;
+    const far = Vt + 3.5;
+    const d2 = v - old;
+    if (old >= Vt) {
+      if (old >= far) {
+        if (d2 > 0) return Math.min(v, old + hi);
+        return v >= far ? Math.max(v, old - lo) : Math.max(v, Vt + 2);
+      }
+      return d2 <= 0 ? Math.max(v, Vt - 0.5) : Math.min(v, Vt + 4);
+    }
+    if (d2 <= 0) return Math.max(v, old - hi);
+    return v <= Vt + 0.5 ? Math.min(v, old + lo) : Vt + 0.5;
+  }
+  function fetDrain(v, old) {
+    if (old >= 3.5) {
+      if (v > old) return Math.min(v, 3 * old + 2);
+      return v < 3.5 ? Math.max(v, 2) : v;
+    }
+    return v > old ? Math.min(v, 4) : Math.max(v, -0.5);
+  }
+  var Element = class {
+    constructor(c) {
+      this.c = c;
+      /** the nets of its pins; 0 is earth */
+      this.n = [];
+      /** capacitor: its voltage. coil, relay, motor: its current. And how fast that changes */
+      this.y = 0;
+      this.f = 0;
+      /** motor: how fast it turns, rad/s, and how far it has */
+      this.om = 0;
+      this.turned = 0;
+      /** motor: another shaft than its own flywheel, for as long as it drives something */
+      this.shaft = null;
+      /** its mean current over the last step */
+      this.mean = 0;
+      /** lamp: its filament, K, and the light and warmth it sheds, W */
+      this.T = ROOM;
+      this.glow = 0;
+      /** fuse */
+      this.hot = 0;
+      this.blown = false;
+      /** an open contact that a coil's current jumps across */
+      this.arc = false;
+      this.carries = 0;
+      this.high = 0;
+      /** diode, transistors: the current that was solved, from its first pin */
+      this.i = 0;
+      this.base = 0;
+      /** where Newton's method stands: junction voltages */
+      this.u = 0;
+      this.u2 = 0;
+      // within a step
+      this.y0 = 0;
+      this.ym = 0;
+      this.fm = 0;
+      this.yn = 0;
+      this.fn = 0;
+      this.w0 = 0;
+      this.wm = 0;
+      this.wn = 0;
+      this.sum = 0;
+      /** the most it has held lately: what a step leaves out is told as a share of this */
+      this.top = 0;
+      this.isMotor = c.type === "motor";
+      this.holds =
+        this.isMotor || ["capacitor", "inductor", "relay"].includes(c.type);
+      this.closed = c.closed ?? false;
+      if (c.type === "capacitor") this.y = c.props.v0;
+    }
+    /** goes on from what the same part was, where it was one before */
+    carryOn(was) {
+      for (const key of [
+        ...["y", "f", "om", "turned", "T", "glow", "hot", "carries"],
+        ...["i", "base", "u", "u2", "top", "mean"],
+      ])
+        this[key] = was[key];
+      this.closed = was.closed;
+      this.blown = was.blown;
+      this.arc = was.arc;
+    }
+  };
+  var ways = ({ c, n }) => {
+    if (c.type === "relay")
+      return [
+        [n[0], n[1]],
+        [n[2], n[3]],
+        [n[2], n[4]],
+      ];
+    if (n.length === 3)
+      return [
+        [n[0], n[2]],
+        [n[1], n[2]],
+        [n[0], n[1]],
+      ];
+    return n.length === 2 ? [[n[0], n[1]]] : [];
+  };
+  var LIVE = /* @__PURE__ */ new Set(["diode", "led", "npn", "nmos"]);
+  var SOURCES = /* @__PURE__ */ new Set(["battery", "ac"]);
+  function joiner(n) {
+    const up = Array.from({ length: n }, (_, i) => i);
+    const find = (i) => {
+      while (up[i] !== i) i = up[i] = up[up[i]];
+      return i;
+    };
+    return { find, join: (a2, b) => (up[find(a2)] = find(b)) };
+  }
+  var Board = class {
+    constructor(comps, wires, before) {
+      this.t = 0;
+      /** J that the sources gave, and J that became heat and light */
+      this.given = 0;
+      this.heat = 0;
+      /** how often the step is halved now, and the most it has been in the last step */
+      this.level = AFTER_SWITCH;
+      /** a swing here is quicker than it can be followed */
+      this.behind = false;
+      this.calm = 0;
+      this.jump = true;
+      this.islands = [];
+      this.settled = true;
+      /** the powers [from the sources, into heat] where the last step ended */
+      this.P = [0, 0];
+      this.middle = [0, 0];
+      this.parts = comps.map((c) => new Element(c));
+      this.byId = new Map(this.parts.map((e) => [e.c.id, e]));
+      for (const e of this.parts) {
+        const was = before?.byId.get(e.c.id);
+        if (was) e.carryOn(was);
+      }
+      if (before) {
+        this.t = before.t;
+        this.given = before.given;
+        this.heat = before.heat;
+      }
+      this.held = this.parts.filter((e) => e.holds);
+      this.warm = this.parts.filter((e) => e.c.type === "lamp");
+      this.contacts = this.parts.filter((e) =>
+        ["switch", "button", "fuse", "relay"].includes(e.c.type)
+      );
+      this.wire(wires);
+    }
+    get empty() {
+      return !this.parts.some((e) => e.n.length > 1);
+    }
+    /** nets from wires, and islands from what joins the nets */
+    wire(wires) {
+      const first = /* @__PURE__ */ new Map();
+      let count = 0;
+      for (const { c } of this.parts) {
+        first.set(c.id, count);
+        count += COMPS[c.type].pins.length;
+      }
+      const { find, join } = joiner(count);
+      const at2 = ([id, k]) => first.get(id) + k;
+      for (const { a: a2, b } of wires)
+        if (first.has(a2[0]) && first.has(b[0])) join(at2(a2), at2(b));
+      const names = /* @__PURE__ */ new Map();
+      for (const { c } of this.parts)
+        if (c.type === "earth") names.set(find(at2([c.id, 0])), 0);
+      let next = 1;
+      for (const e of this.parts)
+        e.n = COMPS[e.c.type].pins.map((_, k) => {
+          const r = find(at2([e.c.id, k]));
+          if (!names.has(r)) names.set(r, next++);
+          return names.get(r);
+        });
+      this.V = new Float64Array(next);
+      const near2 = joiner(next);
+      const earthed = /* @__PURE__ */ new Set();
+      for (const e of this.parts)
+        for (const [a2, b] of ways(e)) if (a2 && b) near2.join(a2, b);
+      for (const e of this.parts)
+        for (const [a2, b] of ways(e))
+          if (!a2 !== !b) earthed.add(near2.find(a2 || b));
+      const zero = /* @__PURE__ */ new Map();
+      for (const { c, n } of this.parts)
+        if (SOURCES.has(c.type) && n[1]) {
+          const r = near2.find(n[1]);
+          if (!zero.has(r)) zero.set(r, n[1]);
+        }
+      const isles = /* @__PURE__ */ new Map();
+      this.home = new Int32Array(next).fill(-1);
+      this.place = new Int32Array(next).fill(-1);
+      for (let i = 1; i < next; i++) {
+        const r = near2.find(i);
+        if (!earthed.has(r)) {
+          if (!zero.has(r)) zero.set(r, i);
+          if (zero.get(r) === i) continue;
+        }
+        if (!isles.has(r)) isles.set(r, []);
+        isles.get(r).push(i);
+      }
+      this.islands = [...isles.values()].map((nets, k) => {
+        nets.forEach((net, i) => {
+          this.home[net] = k;
+          this.place[net] = i;
+        });
+        const parts = this.parts.filter(
+          (e) => e.n.length > 1 && e.n.some((net) => this.home[net] === k)
+        );
+        return {
+          nets,
+          parts,
+          M: new Matrix(nets.length),
+          x: new Float64Array(nets.length),
+          live: parts.some((e) => LIVE.has(e.c.type)),
+          dirty: true,
+          dh: 0,
+          ready: false,
+        };
+      });
+    }
+    // ---------------------------------------------------------------- reading it
+    /** the voltage from one pin of a part to another */
+    v({ n }, a2 = 0, b = 1) {
+      return this.V[n[a2]] - this.V[n[b]];
+    }
+    emf({ c }, t = this.t) {
+      const { eps, f } = c.props;
+      return c.type === "ac" ? eps * Math.sin(2 * Math.PI * f * t) : eps;
+    }
+    /** the current through a part, from its first pin to its second */
+    current(e) {
+      const { c } = e;
+      switch (c.type) {
+        case "battery":
+        case "ac":
+          return (this.v(e) - this.emf(e)) / c.props.r;
+        case "capacitor":
+          return c.props.C * e.f;
+        case "inductor":
+        case "relay":
+        case "motor":
+          return e.y;
+        case "diode":
+        case "led":
+          return e.i;
+        case "npn":
+        case "nmos":
+          return e.i;
+        default:
+          return e.n.length === 2 ? this.conducts(e) * this.v(e) : 0;
+      }
+    }
+    /** the current into every pin */
+    into(e) {
+      const { c } = e;
+      if (e.n.length < 2) return [0];
+      if (c.type === "npn" || c.type === "nmos")
+        return [e.base, e.i, -e.base - e.i];
+      if (c.type === "relay") {
+        const [a2, b] = this.arms(e).map((g, k) => g * this.v(e, 2, 3 + k));
+        return [e.y, -e.y, a2 + b, -a2, -b];
+      }
+      const i = this.current(e);
+      return [i, -i];
+    }
+    /** what a motor's shaft takes now, N·m */
+    torque(e) {
+      return e.c.props.K * e.y;
+    }
+    /** J held in capacitors, coils and flywheels of their own */
+    get stored() {
+      let E = 0;
+      for (const e of this.held) {
+        E += 0.5 * worth(e) * e.y ** 2;
+        if (e.isMotor && !e.shaft) E += 0.5 * rotorInertia(e.c) * e.om ** 2;
+      }
+      return E;
+    }
+    /** nets that are zero volts by themselves: earth, and one of each circuit without it */
+    isZero(net) {
+      return this.home[net] === -1;
+    }
+    conductance(e) {
+      return this.conducts(e);
+    }
+    /** siemens of a part that is only a resistance */
+    conducts(e) {
+      const { type, props } = e.c;
+      switch (type) {
+        case "resistor":
+          return 1 / props.R;
+        case "lamp":
+          return 1 / this.filament(e);
+        case "fuse":
+          return e.blown ? this.gap(e) : 100;
+        case "ammeter":
+          return CLOSED;
+        case "voltmeter":
+          return 1e-7;
+        case "switch":
+        case "button":
+          return e.closed ? CLOSED : this.gap(e);
+        default:
+          return 0;
+      }
+    }
+    gap(e) {
+      return e.arc ? e.carries / ARC : OPEN;
+    }
+    /** tungsten: R ∝ T^1.2, and the rated point is at 2700 K */
+    filament({ c, T }) {
+      return (c.props.V ** 2 / c.props.P) * (T / HOT) ** 1.2;
+    }
+    isOpen(e) {
+      if (e.c.type === "relay") return false;
+      return e.c.type === "fuse" ? e.blown : !e.closed;
+    }
+    /** siemens from a relay's arm to where it is pulled, and to where it rests */
+    arms(e) {
+      return e.closed ? [CLOSED, OPEN] : [OPEN, CLOSED];
+    }
+    // ---------------------------------------------------------------- by hand
+    /** a switch or a button is pressed */
+    press(id, closed) {
+      const e = this.byId.get(id);
+      if (!e || e.closed === closed) return;
+      e.closed = closed;
+      e.arc = false;
+      this.changed();
+    }
+    /** something switched: the slopes from before no longer hold */
+    changed() {
+      this.jump = true;
+    }
+    // ---------------------------------------------------------------- time
+    /** Moves everything on by h. Each motor's mean current over it is in `mean` */
+    step(h) {
+      if (!(h > 0)) return;
+      for (const e of this.held) e.sum = 0;
+      let least = 0;
+      for (const { c } of this.parts)
+        if (c.type === "ac" && c.props.f > 0)
+          least = Math.max(least, Math.ceil(Math.log2(24 * c.props.f * h)));
+      least = Math.min(FINEST, least);
+      this.behind = false;
+      const whole = 2 ** FINEST;
+      for (let at2 = 0; at2 < whole; ) {
+        this.level = Math.max(this.level, least);
+        if (this.jump) this.level = Math.max(this.level, AFTER_SWITCH);
+        const piece = 2 ** (FINEST - this.level);
+        const d2 = (h * piece) / whole;
+        const first = this.jump;
+        const off2 = this.attempt(d2, first) / ERR;
+        if (off2 > 8 && this.level < FINEST) {
+          this.level = Math.min(
+            FINEST,
+            this.level + Math.max(1, Math.round(Math.log2(off2) / 3))
+          );
+          continue;
+        }
+        if (off2 > 8) this.behind = true;
+        this.accept(d2, first, off2 > 8);
+        at2 += piece;
+        this.calm = off2 < 1 / 16 ? this.calm + 1 : 0;
+        if (this.calm > 3 && this.level > least && at2 % (2 * piece) === 0) {
+          this.level--;
+          this.calm = 2;
+        }
+      }
+      for (const e of this.held) e.mean = e.sum / h;
+    }
+    shaftOf(e) {
+      return e.shaft ?? { J: rotorInertia(e.c), T: 0, b: e.c.props.b };
+    }
+    /** one step tried, and what it left out, as a share of the whole. Nothing is changed for good */
+    attempt(h, first) {
+      const { held } = this;
+      this.settled = true;
+      if (this.warm.length || first)
+        for (const I2 of this.islands) I2.dirty = true;
+      if (first) {
+        for (const e of held) {
+          e.y0 = e.y;
+          e.w0 = e.om;
+        }
+        this.stage(h, this.t + h);
+        let sparks = false;
+        for (const e of this.contacts)
+          if (
+            this.isOpen(e) &&
+            !e.arc &&
+            e.carries > DIES &&
+            Math.abs(this.v(e)) > BREAKS
+          )
+            e.arc = sparks = true;
+        if (sparks) {
+          this.settled = true;
+          for (const I2 of this.islands) I2.dirty = true;
+          this.stage(h, this.t + h);
+        }
+        return this.settled ? 0 : Infinity;
+      }
+      const d2 = D * h;
+      for (const e of held) {
+        e.y0 = e.y + d2 * e.f;
+        if (!e.isMotor) continue;
+        const { J, T, b } = this.shaftOf(e);
+        e.w0 = e.om + (d2 * (e.c.props.K * e.y + T - b * e.om)) / J;
+      }
+      this.stage(d2, this.t + GAMMA * h);
+      this.middle = this.power(this.t + GAMMA * h);
+      const k1 = 1 / (GAMMA * (2 - GAMMA));
+      const k0 = k1 * (1 - GAMMA) ** 2;
+      for (const e of held) {
+        e.ym = e.yn;
+        e.fm = e.fn;
+        e.wm = e.wn;
+        e.y0 = k1 * e.yn - k0 * e.y;
+        e.w0 = k1 * e.wn - k0 * e.om;
+      }
+      this.stage(d2, this.t + h);
+      if (!this.settled) return Infinity;
+      let most = 0;
+      for (const e of held) {
+        const least = e.c.type === "capacitor" ? 1e-3 : 1e-6;
+        const size = Math.max(Math.abs(e.yn), Math.abs(e.y), e.top, least);
+        const bend =
+          e.f / GAMMA - e.fm / (GAMMA * (1 - GAMMA)) + e.fn / (1 - GAMMA);
+        most = Math.max(most, (LEFT * h * Math.abs(bend)) / size);
+      }
+      return most;
+    }
+    accept(h, first, rough) {
+      this.t += h;
+      let rush = 0;
+      if (first || rough)
+        for (const e of this.held) {
+          const E = worth(e);
+          rush -= (E * (e.yn ** 2 - e.y ** 2)) / 2;
+          rush += first
+            ? E * h * e.yn * e.fn
+            : E * h * (B0 * (e.y * e.f + e.ym * e.fm) + D * e.yn * e.fn);
+          if (first && e.isMotor && !e.shaft)
+            rush += (rotorInertia(e.c) * (e.wn - e.om) ** 2) / 2;
+        }
+      for (const e of this.held) {
+        e.sum += h * (first ? e.yn : B0 * (e.y + e.ym) + D * e.yn);
+        e.turned += h * (first ? e.wn : B0 * (e.om + e.wm) + D * e.wn);
+        e.top = Math.max(Math.abs(e.yn), e.top * (1 - Math.min(1, h)));
+        e.y = e.yn;
+        e.f = e.fn;
+        e.om = e.wn;
+      }
+      const end = this.power(this.t);
+      const add3 = (k) =>
+        h * (first ? end[k] : B0 * (this.P[k] + this.middle[k]) + D * end[k]);
+      this.given += add3(0);
+      this.heat += add3(1) + rush;
+      this.jump = false;
+      if (first) for (const I2 of this.islands) I2.dirty = true;
+      this.after(h);
+      this.P = end;
+    }
+    /** one implicit stage: y = y₀ + dh·f(y) for all that hold something */
+    stage(dh, t) {
+      for (const I2 of this.islands)
+        if (!this.solve(I2, dh, t)) this.settled = false;
+      for (const e of this.held) {
+        const { props, type } = e.c;
+        if (type === "capacitor") e.yn = this.v(e);
+        else {
+          const [w0, s] = this.turns(e, dh);
+          const K = e.isMotor ? props.K : 0;
+          const R = (props.R ?? props.r) + K * K * s;
+          e.yn =
+            (e.y0 + (dh * (this.v(e) - K * w0)) / props.L) /
+            (1 + (dh * R) / props.L);
+          e.wn = w0 + s * K * e.yn;
+        }
+        e.fn = (e.yn - e.y0) / dh;
+      }
+    }
+    /** a motor's speed as ω₀ + s·Ki at the end of a stage: its shaft answers within the step */
+    turns(e, dh) {
+      if (!e.isMotor) return [0, 0];
+      const { J, T, b } = this.shaftOf(e);
+      const s = dh / (J + dh * b);
+      return [s * ((J * e.w0) / dh + T), s];
+    }
+    solve(I2, dh, t) {
+      const { nets, M: M2, x } = I2;
+      const { V, home, place } = this;
+      const k = home[nets[0]];
+      const n = nets.length;
+      let mats = true;
+      const G = (a2, b, g, s) => {
+        const i = home[a2] === k ? place[a2] : -1;
+        const j = home[b] === k ? place[b] : -1;
+        if (i === j) return;
+        if (mats) {
+          if (i >= 0) M2.a[i * n + i] += g;
+          if (j >= 0) M2.a[j * n + j] += g;
+          if (i >= 0 && j >= 0) {
+            M2.a[i * n + j] -= g;
+            M2.a[j * n + i] -= g;
+          } else M2.s[i >= 0 ? i : j] += g;
+        }
+        if (i >= 0) x[i] -= s;
+        if (j >= 0) x[j] += s;
+      };
+      const steer = (a2, b, c, d2, g) => {
+        if (!mats) return;
+        for (const [r, way] of [
+          [a2, 1],
+          [b, -1],
+        ]) {
+          if (home[r] !== k) continue;
+          const i = place[r];
+          for (const [from, sign] of [
+            [c, way],
+            [d2, -way],
+          ])
+            if (home[from] === k) {
+              M2.a[i * n + place[from]] += sign * g;
+              M2.s[i] += sign * g;
+            }
+        }
+      };
+      for (let tries = 0; tries < 60; tries++) {
+        const near2 = tries < 6 ? 1e-9 : 1e-7;
+        x.fill(0);
+        mats = I2.dirty || I2.live || I2.dh !== dh;
+        if (mats) M2.clear();
+        let still = true;
+        for (const e of I2.parts) {
+          const { type, props } = e.c;
+          const [a2, b, c] = e.n;
+          switch (type) {
+            case "battery":
+            case "ac":
+              G(a2, b, 1 / props.r, -this.emf(e, t) / props.r);
+              break;
+            case "capacitor":
+              G(a2, b, props.C / dh, (-props.C / dh) * e.y0);
+              break;
+            case "relay":
+            case "inductor":
+            case "motor": {
+              const [w0, s] = this.turns(e, dh);
+              const K = e.isMotor ? props.K : 0;
+              const { L } = props;
+              const u = 1 + (dh * ((props.R ?? props.r) + K * K * s)) / L;
+              G(a2, b, dh / L / u, (e.y0 - (dh * K * w0) / L) / u);
+              if (type === "relay")
+                this.arms(e).forEach((g, i) => G(c, e.n[3 + i], g, 0));
+              break;
+            }
+            case "diode":
+            case "led": {
+              const { nvt, Is, rs } = junction(e.c);
+              const v = V[a2] - V[b];
+              let { u } = e;
+              for (let j = 0; j < 40; j++) {
+                const ex2 = expo(u / nvt);
+                const f = u + rs * Is * (ex2 - 1) - v;
+                const next = soft(
+                  u - f / (1 + (rs * Is * ex2) / nvt),
+                  u,
+                  nvt,
+                  Is
+                );
+                const moved = Math.abs(next - u);
+                u = next;
+                if (moved < 1e-13) break;
+              }
+              const ex = expo(u / nvt);
+              const gd = (Is * ex) / nvt + 1e-12;
+              const g = gd / (1 + rs * gd);
+              if (Math.abs(u - e.u) > near2) still = false;
+              e.u = u;
+              e.i = Is * (ex - 1) + 1e-12 * u;
+              G(a2, b, g, e.i - g * v);
+              break;
+            }
+            case "npn": {
+              const { beta, Is } = props;
+              const be = soft(V[a2] - V[c], e.u, VT, Is);
+              const bc = soft(V[a2] - V[b], e.u2, VT, Is);
+              if (Math.abs(be - e.u) > near2 || Math.abs(bc - e.u2) > near2)
+                still = false;
+              e.u = be;
+              e.u2 = bc;
+              const f = expo(be / VT);
+              const r = expo(bc / VT);
+              const gf = (Is * f) / VT;
+              const gr = (Is * r) / VT;
+              const i1 = (Is * (f - 1)) / beta;
+              const i2 = Is * (r - 1);
+              const over = Is * (f - r);
+              G(a2, c, gf / beta + 1e-12, i1 - (gf / beta) * be);
+              G(a2, b, gr + 1e-12, i2 - gr * bc);
+              steer(b, c, a2, c, gf);
+              steer(b, c, a2, b, -gr);
+              G(b, c, 0, over - gf * be + gr * bc);
+              e.i = over - i2;
+              e.base = i1 + i2;
+              break;
+            }
+            case "nmos": {
+              const { Vt, k: strong } = props;
+              const g1 = V[a2] - V[c];
+              const d1 = V[b] - V[c];
+              let gs;
+              let ds;
+              if (e.u2 >= 0) {
+                gs = fetGate(g1, e.u, Vt);
+                ds = fetDrain(gs - (g1 - d1), e.u2);
+              } else {
+                const gd2 = fetGate(g1 - d1, e.u - e.u2, Vt);
+                ds = -fetDrain(gd2 - g1, -e.u2);
+                gs = gd2 + ds;
+              }
+              if (Math.abs(gs - g1) + Math.abs(ds - d1) > near2) still = false;
+              e.u = gs;
+              e.u2 = ds;
+              const [dr, so] = ds >= 0 ? [b, c] : [c, b];
+              const gate = ds >= 0 ? gs : gs - ds;
+              const vg = gate - Vt;
+              const vd = Math.abs(ds);
+              let [i, gm, gd] = [0, 0, 1e-12];
+              if (vg > 0 && vd < vg) {
+                i = strong * (vg * vd - (vd * vd) / 2);
+                gm = strong * vd;
+                gd += strong * (vg - vd);
+              } else if (vg > 0) {
+                i = (strong * vg * vg) / 2;
+                gm = strong * vg;
+              }
+              const now = dr === b ? i : -i;
+              if (Math.abs(now - e.i) > 1e-10 + 1e-9 * Math.abs(i))
+                still = false;
+              e.i = now;
+              G(a2, c, 1e-9, 0);
+              steer(dr, so, a2, so, gm);
+              G(dr, so, gd, i - gm * gate - gd * vd);
+              break;
+            }
+            default:
+              G(a2, b, this.conducts(e), 0);
+          }
+        }
+        if (mats) {
+          for (let i = 0; i < n; i++) {
+            M2.a[i * n + i] += 1e-15;
+            M2.s[i] += 1e-15;
+          }
+          I2.ready = M2.factor();
+          I2.dirty = false;
+          I2.dh = dh;
+        }
+        if (!I2.ready) return false;
+        M2.solve(x);
+        let move = 0;
+        for (let i = 0; i < n; i++) {
+          move = Math.max(move, Math.abs(x[i] - V[nets[i]]));
+          V[nets[i]] = x[i];
+        }
+        if (!(move < Infinity)) return false;
+        if (!I2.live || (still && move < near2)) return true;
+      }
+      return false;
+    }
+    /** [from the sources, into heat and light], W, with what was solved last */
+    power(t) {
+      let src = 0;
+      let heat = 0;
+      for (const e of this.parts) {
+        if (e.n.length < 2) continue;
+        const { type, props } = e.c;
+        switch (type) {
+          case "battery":
+          case "ac": {
+            const E = this.emf(e, t);
+            const i = (this.v(e) - E) / props.r;
+            src -= E * i;
+            heat += props.r * i * i;
+            break;
+          }
+          case "capacitor":
+            break;
+          case "inductor":
+          case "relay":
+          case "motor":
+            heat += (props.R ?? props.r) * e.yn ** 2;
+            if (e.isMotor && !e.shaft) heat += props.b * e.wn ** 2;
+            if (type === "relay")
+              this.arms(e).forEach(
+                (g, k) => (heat += g * this.v(e, 2, 3 + k) ** 2)
+              );
+            break;
+          case "diode":
+          case "led":
+            heat += this.v(e) * e.i;
+            break;
+          case "npn":
+          case "nmos":
+            heat += e.i * this.v(e, 1, 2) + e.base * this.v(e, 0, 2);
+            break;
+          default:
+            heat += this.conducts(e) * this.v(e) ** 2;
+        }
+      }
+      return [src, heat];
+    }
+    /** what heat and contacts do after a step */
+    after(h) {
+      for (const e of this.warm) {
+        const { P: P2 } = e.c.props;
+        const A2 = P2 / (HOT ** 4 - ROOM ** 4);
+        const W = this.v(e) ** 2 / this.filament(e);
+        const k = h / (P2 * 5e-5);
+        let { T } = e;
+        for (let i = 0; i < 6; i++)
+          T -=
+            (T - e.T - k * (W - A2 * (T ** 4 - ROOM ** 4))) /
+            (1 + 4 * k * A2 * T ** 3);
+        e.T = Math.max(ROOM, Math.min(6e3, T));
+        e.glow = A2 * (e.T ** 4 - ROOM ** 4);
+      }
+      for (const e of this.contacts) {
+        if (e.c.type === "relay") {
+          const i2 = Math.abs(e.y);
+          const on = e.closed ? i2 > e.c.props.off : i2 > e.c.props.on;
+          if (on !== e.closed) {
+            e.closed = on;
+            this.changed();
+          }
+          continue;
+        }
+        const i = Math.abs(this.current(e));
+        if (!this.isOpen(e)) e.carries = Math.max(DIES, i);
+        if (e.c.type === "fuse" && !e.blown) {
+          e.hot += h * 4 * ((i / e.c.props.I) ** 2 / 4 - e.hot);
+          if (e.hot > 1) {
+            e.blown = true;
+            this.changed();
+          }
+          continue;
+        }
+        if (e.closed) continue;
+        if (e.arc) {
+          e.carries = Math.max(DIES, i);
+          for (const I2 of this.islands) I2.dirty = true;
+          if (i > DIES) continue;
+          e.arc = false;
+          this.changed();
+          continue;
+        }
+        e.high = Math.abs(this.v(e)) > BREAKS ? e.high + 1 : 0;
+        if (e.high < 20) continue;
+        e.high = 0;
+        e.arc = true;
+        e.carries = DIES;
+        this.changed();
+      }
+    }
+  };
+  var worth = ({ c }) => (c.type === "capacitor" ? c.props.C : c.props.L);
+  function junction({ type, props }) {
+    if (type === "diode") return { nvt: props.n * VT, Is: props.Is, rs: 0.02 };
+    const nvt = 2 * VT;
+    return {
+      nvt,
+      Is: props.I * Math.exp(-(1239.84 / props.nm - 0.15) / nvt),
+      rs: 5,
+    };
+  }
+
+  // src/mechanics/circuit-rows.ts
+  var CURVED = {
+    lamp: "a lamp: its filament's resistance goes with its heat",
+    diode: "a diode",
+    led: "an LED",
+    npn: "a transistor",
+    nmos: "a transistor",
+    relay: "a relay",
+  };
+  function beyondLinear(board) {
+    return [...new Set(board.parts.flatMap(({ c }) => CURVED[c.type] ?? []))];
+  }
+  var times = (A2, B) =>
+    A2.map((row) => {
+      const out = row.map(() => 0);
+      row.forEach((x, k) => {
+        if (x) B[k].forEach((y, j) => (out[j] += x * y));
+      });
+      return out;
+    });
+  function circuitStep(board, span) {
+    const states = [];
+    const at2 = /* @__PURE__ */ new Map();
+    const add3 = (key, state) => {
+      if (!at2.has(key)) at2.set(key, states.push(state) - 1);
+    };
+    const parts = board.parts.filter((e) => e.n.length === 2);
+    for (const e of parts) {
+      const { id, type } = e.c;
+      if (type === "capacitor") add3(id, { of: "volts", id, now: e.y });
+      if (type === "inductor" || e.isMotor)
+        add3(id, { of: "amps", id, now: e.y });
+      if (e.isMotor && !e.shaft) add3(`${id}w`, { of: "speed", id, now: e.om });
+    }
+    const held = states.length;
+    for (const e of parts) {
+      const { id, type, props } = e.c;
+      if (type === "battery") add3("one", { of: "one" });
+      if (type === "ac") {
+        add3(`sin${props.f}`, { of: "sin", f: props.f });
+        add3(`cos${props.f}`, { of: "cos", f: props.f });
+      }
+      if (e.isMotor && e.shaft) {
+        add3(`${id}w`, { of: "shaft", id });
+        add3(`${id}a`, { of: "gain", id });
+      }
+    }
+    const size = states.length;
+    const euler = (h2) => {
+      const nets = board.V.length;
+      const G = Array.from({ length: nets }, () => new Array(nets).fill(0));
+      const branches = parts.map((e) => branchOf(e, h2));
+      parts.forEach(({ n: [a2, b] }, k) => {
+        const [g] = branches[k];
+        G[a2][a2] += g;
+        G[b][b] += g;
+        G[a2][b] -= g;
+        G[b][a2] -= g;
+      });
+      for (let i = 0; i < nets; i++) {
+        if (!board.isZero(i)) {
+          G[i][i] += 1e-15;
+          continue;
+        }
+        G[i].fill(0);
+        for (const row of G) row[i] = 0;
+        G[i][i] = 1;
+      }
+      const columns = [];
+      for (let j = 0; j < size; j++) {
+        const right = new Array(nets).fill(0);
+        parts.forEach(({ n: [a2, b] }, k) => {
+          const s = branches[k][1].get(j) ?? 0;
+          right[a2] -= s;
+          right[b] += s;
+        });
+        for (let i = 0; i < nets; i++) if (board.isZero(i)) right[i] = 0;
+        const V = solve(
+          G.map((r) => [...r]),
+          right
+        );
+        if (!V) return null;
+        const column = new Array(size).fill(0);
+        parts.forEach((e, k) => {
+          const [a2, b] = e.n;
+          const { id, type } = e.c;
+          const own = at2.get(id);
+          if (own === void 0) return;
+          const [g, by] = branches[k];
+          const v = V[a2] - V[b];
+          const i = g * v + (by.get(j) ?? 0);
+          column[own] = type === "capacitor" ? v : i;
+          if (!e.isMotor || e.shaft) return;
+          const [J, w] = [rotorInertia(e.c), at2.get(`${id}w`)];
+          const before = j === w ? 1 : 0;
+          column[w] =
+            (J * before + h2 * e.c.props.K * i) / (J + h2 * e.c.props.b);
+        });
+        columns.push(column);
+      }
+      const out = Array.from({ length: size }, (_, i) =>
+        Array.from({ length: size }, (_2, j) => columns[j][i])
+      );
+      states.forEach((s, i) => {
+        if (s.of === "one" || s.of === "gain") out[i][i] = 1;
+        if (s.of === "shaft") {
+          out[i][i] = 1;
+          out[i][at2.get(`${s.id}a`)] = h2;
+        }
+        if (s.of !== "sin" && s.of !== "cos") return;
+        const turn = 2 * Math.PI * s.f * h2;
+        out[i][i] = Math.cos(turn);
+        const other = at2.get(`${s.of === "sin" ? "cos" : "sin"}${s.f}`);
+        out[i][other] = s.of === "sin" ? Math.sin(turn) : -Math.sin(turn);
+      });
+      return out;
+    };
+    function branchOf(e, h2) {
+      const { id, type, props } = e.c;
+      const by = /* @__PURE__ */ new Map();
+      const own = at2.get(id);
+      switch (type) {
+        case "battery":
+          by.set(at2.get("one"), -props.eps / props.r);
+          return [1 / props.r, by];
+        case "ac": {
+          const turn = 2 * Math.PI * props.f * h2;
+          const top = -props.eps / props.r;
+          by.set(at2.get(`sin${props.f}`), top * Math.cos(turn));
+          by.set(at2.get(`cos${props.f}`), top * Math.sin(turn));
+          return [1 / props.r, by];
+        }
+        case "capacitor":
+          by.set(own, -props.C / h2);
+          return [props.C / h2, by];
+        case "inductor":
+        case "motor": {
+          const { K, L, b } = props;
+          const R = props.R ?? props.r;
+          if (!e.isMotor || e.shaft) {
+            const u2 = 1 + (h2 * R) / L;
+            by.set(own, 1 / u2);
+            if (e.isMotor) {
+              by.set(at2.get(`${id}w`), (-h2 * K) / L / u2);
+              by.set(at2.get(`${id}a`), (-h2 * h2 * K) / L / u2);
+            }
+            return [h2 / L / u2, by];
+          }
+          const J = rotorInertia(e.c);
+          const s = h2 / (J + h2 * b);
+          const u = 1 + (h2 * (R + K * K * s)) / L;
+          by.set(own, 1 / u);
+          by.set(at2.get(`${id}w`), (-h2 * K * J) / (J + h2 * b) / L / u);
+          return [h2 / L / u, by];
+        }
+        default:
+          return [board.conductance(e), by];
+      }
+    }
+    const DOUBLINGS = 14;
+    const h = span / 2 ** DOUBLINGS;
+    const [one, half2] = [euler(h), euler(h / 2)];
+    if (!one || !half2) return null;
+    let all = times(half2, half2).map((r, i) =>
+      r.map((x, j) => 2 * x - one[i][j])
+    );
+    for (let k = 0; k < DOUBLINGS; k++) all = times(all, all);
+    if (!all.every((r) => r.every(Number.isFinite))) return null;
+    return { states, next: all.slice(0, held) };
+  }
+
   // src/mechanics/desmos-rows.ts
   function beyondDesmos(S) {
     const out = [];
@@ -11070,6 +12400,7 @@ return true;`
     w: ws,
     parts,
     taken: others = [],
+    circuit,
   }) {
     const n = S.coords.length;
     const taken = new Set(others);
@@ -11191,7 +12522,7 @@ return true;`
       ]),
     ]);
     for (const g of S.geared) known2.set(g.q, valueOf(g.law, known2));
-    const worth = (x) => valueOf(x, known2);
+    const worth2 = (x) => valueOf(x, known2);
     const push = (s) => {
       const M2 = new Float64Array(n * n);
       const r = new Float64Array(n);
@@ -11285,7 +12616,7 @@ return true;`
       let share = null;
       if (!s.load) N = number(s.torque);
       else {
-        const [rest, ...r] = [s.load.rest, ...s.load.row].map((x) => worth(x));
+        const [rest, ...r] = [s.load.rest, ...s.load.row].map((x) => worth2(x));
         const near2 = r.reduce((a2, x, j) => a2 + x * before[j], rest);
         const of = press(here);
         N = middle(
@@ -11444,18 +12775,83 @@ return true;`
           where.set(id, name);
           draw.push(`${name}=${spot(id)}`);
         }
-    const drive = new Map(S.drives.map((d2) => [d2.key, d2]));
-    const values = S.params
-      .filter((p) => seen.has(p.key))
-      .map((p) => {
-        const d2 = drive.get(p.key);
-        return `${names.get(p.key)}=${d2 ? `${number(d2.amp)}\\cos\\left(2\\pi\\cdot${number(d2.f)}${t}\\right)` : number(p.value)}`;
-      });
     const now = S.coords.flatMap((c, i) => [
       `${names.get(c.q)}=${number(+qs[i].toPrecision(12))}`,
       `${names.get(c.w)}=${number(+ws[i].toPrecision(12))}`,
     ]);
+    function electric({ board, names: called, lines, rings }, span) {
+      const made = circuitStep(board, span);
+      if (!made || made.next.length > 40) return null;
+      const rotors = new Map(S.rotors.map((r) => [r.id, r]));
+      const rows = [];
+      const LETTER = { volts: "V", amps: "I", speed: "\\omega" };
+      const held = [];
+      const driven = /* @__PURE__ */ new Map();
+      const all = made.states.map((s) => {
+        const below = "id" in s ? called.get(s.id).join("") : "";
+        switch (s.of) {
+          case "one":
+            return "";
+          case "sin":
+          case "cos":
+            return `\\${s.of}\\left(2\\pi\\cdot${number(s.f)}${t}\\right)`;
+          case "shaft":
+          case "gain": {
+            const { gains } = rotors.get(s.id);
+            const sum = gains
+              .map(([k, x]) => {
+                const { w, z: z2 } = S.coords[k];
+                return `${number(x)}${names.get(s.of === "shaft" ? w : z2)}`;
+              })
+              .join("+")
+              .replace(/\+-/g, "-");
+            return `\\left(${sum}\\right)`;
+          }
+          default: {
+            const name = fresh(LETTER[s.of], below);
+            held.push(name);
+            rows.push(`${name}=${number(+s.now.toPrecision(12))}`);
+            const r = s.of === "amps" && rotors.get(s.id);
+            if (r) driven.set(r.current, name);
+            return name;
+          }
+        }
+      });
+      const steps = made.next.map((row2, i) => {
+        const most = Math.max(...row2.map(Math.abs));
+        const sum = row2
+          .flatMap((x, j) =>
+            Math.abs(x) > 1e-15 * most
+              ? [`${number(+x.toPrecision(13))}${all[j]}`]
+              : []
+          )
+          .join("+")
+          .replace(/\+-/g, "-");
+        return `${held[i]}\\to ${sum || "0"}`;
+      });
+      const list = (of, k) =>
+        `\\left[${of.map((l) => number(+l[k].toFixed(4))).join(",")}\\right]`;
+      const along = (k) =>
+        `\\left(1-t\\right)\\cdot${list(lines, k)}+t\\cdot${list(lines, k + 2)}`;
+      const round2 = (k, f2) =>
+        `${list(rings, k)}+${list(rings, 2)}\\cdot\\${f2}\\left(2\\pi t\\right)`;
+      if (lines.length) rows.push(`\\left(${along(0)},${along(1)}\\right)`);
+      if (rings.length)
+        rows.push(`\\left(${round2(0, "cos")},${round2(1, "sin")}\\right)`);
+      return { rows, steps, driven };
+    }
+    const every = plain1(
+      Math.min(
+        n ? 2e-3 : 0.01,
+        0.1 / Math.max(1, fastest2(smooth, qs, ws)),
+        ...S.drives.map((d2) => 0.02 / d2.f),
+        ...(circuit ? beats(circuit.board) : [])
+      )
+    );
+    const wired = circuit && electric(circuit, every);
+    if (wired === null) return null;
     const step = [
+      ...(wired?.steps ?? []),
       ...S.coords.flatMap((c, i) => {
         const [a2, b, d2] = [c.q, c.w, c.z].map((s) => names.get(s));
         return [
@@ -11467,21 +12863,24 @@ return true;`
       ...lag.map(([old, at2]) => `${old}\\to ${at2}`),
       `${t}\\to ${t}+${h}`,
     ].join(",");
-    const every = plain1(
-      Math.min(
-        2e-3,
-        0.1 / Math.max(1, fastest2(smooth, qs, ws)),
-        ...S.drives.map((d2) => 0.02 / d2.f)
-      )
-    );
+    const drive = new Map(S.drives.map((d2) => [d2.key, d2]));
+    const values = S.params
+      .filter((p) => seen.has(p.key))
+      .map((p) => {
+        const d2 = drive.get(p.key);
+        const current = wired?.driven.get(p.key);
+        if (current) return `${names.get(p.key)}=${current}`;
+        return `${names.get(p.key)}=${d2 ? `${number(d2.amp)}\\cos\\left(2\\pi\\cdot${number(d2.f)}${t}\\right)` : number(p.value)}`;
+      });
     return {
       h: every,
       list: [
         ...values,
         `${h}=${number(every)}`,
         // a supply that alternates goes on where it is now
-        `${t}=${S.drives.length ? number(+clock.toPrecision(12)) : 0}`,
+        `${t}=${S.drives.length || circuit ? number(+(circuit ? circuit.board.t : clock).toPrecision(12)) : 0}`,
         ...now,
+        ...(wired?.rows ?? []),
         ...prev.map((s, i) => `${s}=${number(+before[i].toPrecision(12))}`),
         ...lag.map(
           ([old, , now2]) => `${old}=${number(+now2.toPrecision(12))}`
@@ -11492,6 +12891,20 @@ return true;`
       ],
       names,
     };
+  }
+  function beats(board) {
+    const all = board.parts.map((e) => e.c);
+    const least = (key) =>
+      Math.min(...all.flatMap((c) => (key in c.props ? [c.props[key]] : [])));
+    const swing = Math.sqrt(least("L") * least("C"));
+    return [
+      ...all.flatMap((c) => (c.type === "ac" ? [0.02 / c.props.f] : [])),
+      ...(swing < Infinity ? [0.1 * swing] : []),
+      // a motor and what it turns settle at K²/RJ
+      ...board.parts.flatMap(({ c, shaft }) =>
+        shaft && c.props.K ? [(0.1 * c.props.R * shaft.J) / c.props.K ** 2] : []
+      ),
+    ];
   }
   function acting(S, row, say, named) {
     const out = S.coords.map(() => []);
@@ -11525,7 +12938,7 @@ return true;`
         const [X2, Y2] = apart2.map(([a4, b3], k2) =>
           row("XY"[k2], no, `${say(b3)}-\\left(${say(a4)}\\right)`)
         );
-        const D2 = row("D", no, `\\sqrt{${X2}^{2}+${Y2}^{2}}`);
+        const D3 = row("D", no, `\\sqrt{${X2}^{2}+${Y2}^{2}}`);
         const { k, c: c2, L0 } = o.rope;
         const rate = o.deps.flatMap((i) => {
           const both = [
@@ -11541,7 +12954,7 @@ return true;`
         const pull2 = row(
           "K",
           no,
-          `\\frac{${number(k)}\\left(${D2}-${number(L0)}\\right)${c2 && rate.length ? `+\\frac{${number(c2)}}{${D2}}\\left(${rate.join("+")}\\right)` : ""}}{${D2}}`
+          `\\frac{${number(k)}\\left(${D3}-${number(L0)}\\right)${c2 && rate.length ? `+\\frac{${number(c2)}}{${D3}}\\left(${rate.join("+")}\\right)` : ""}}{${D3}}`
         );
         push(o.deps, apart2, X2, Y2, pull2);
         return;
@@ -11552,7 +12965,7 @@ return true;`
       const [X, Y] = apart.map(([a3, b2], k) =>
         row("XY"[k], no, `${say(b2)}-\\left(${say(a3)}\\right)`)
       );
-      const D = row("D", no, `${X}^{2}+${Y}^{2}+0.05^{2}`);
+      const D2 = row("D", no, `${X}^{2}+${Y}^{2}+0.05^{2}`);
       if (o.kind === "coulomb") {
         const both = o.latex
           .match(/q_\{\d+\}/g)
@@ -11561,7 +12974,7 @@ return true;`
         const K2 = row(
           "K",
           no,
-          `8.9875517923\\cdot10^{9}\\frac{${named(both)}}{${D}^{1.5}}`
+          `8.9875517923\\cdot10^{9}\\frac{${named(both)}}{${D2}^{1.5}}`
         );
         push(o.deps, apart, X, Y, `\\left(-${K2}\\right)`);
         return;
@@ -11580,7 +12993,7 @@ return true;`
       const K = row(
         "K",
         no,
-        `\\frac{10^{-7}\\cdot ${number(o.mu[0])}\\cdot ${o.mu[1] < 0 ? `\\left(${number(o.mu[1])}\\right)` : number(o.mu[1])}}{${D}^{2.5}}`
+        `\\frac{10^{-7}\\cdot ${number(o.mu[0])}\\cdot ${o.mu[1] < 0 ? `\\left(${number(o.mu[1])}\\right)` : number(o.mu[1])}}{${D2}^{2.5}}`
       );
       const a2 = row("G", `${no}k1`, `${ax}${X}+${ay}${Y}`);
       const b = row("G", `${no}k2`, `${bx}${X}+${by}${Y}`);
@@ -11589,7 +13002,7 @@ return true;`
       const U = row(
         "G",
         `${no}k5`,
-        `\\frac{5\\left(${c}${D}-3${a2}${b}\\right)}{${D}}`
+        `\\frac{5\\left(${c}${D2}-3${a2}${b}\\right)}{${D2}}`
       );
       const [GX, GY] = [
         [X, ax, bx],
@@ -11604,11 +13017,11 @@ return true;`
       push(o.deps, apart, GX, GY);
       for (const i of o.angA)
         out[i].push(
-          `-${K}\\left(${s}${D}-3${b}\\left(${ax}${Y}-${ay}${X}\\right)\\right)`
+          `-${K}\\left(${s}${D2}-3${b}\\left(${ax}${Y}-${ay}${X}\\right)\\right)`
         );
       for (const i of o.angB)
         out[i].push(
-          `+${K}\\left(${s}${D}+3${a2}\\left(${bx}${Y}-${by}${X}\\right)\\right)`
+          `+${K}\\left(${s}${D2}+3${a2}\\left(${bx}${Y}-${by}${X}\\right)\\right)`
         );
     });
     S.air.forEach((s, m2) => {
@@ -11685,12 +13098,12 @@ return true;`
     for (const op of ops.split(";")) {
       const p = op.split(",").map((e) => {
         let s = 0;
-        for (const [, sign, num2, v] of e.matchAll(
+        for (const [, sign, num3, v] of e.matchAll(
           /([+-]?)(\d+\/\d+)?([xyz])?/g
         )) {
-          if (!num2 && !v) continue;
+          if (!num3 && !v) continue;
           const k = sign === "-" ? -1 : 1;
-          if (num2) s += (k * +num2.split("/")[0]) / +num2.split("/")[1];
+          if (num3) s += (k * +num3.split("/")[0]) / +num3.split("/")[1];
           else s += k * at2["xyz".indexOf(v)];
         }
         return s;
@@ -12325,7 +13738,7 @@ return true;`
     Br: 7,
     I: 7,
   };
-  function read(text, times = 1) {
+  function read(text, times2 = 1) {
     const el = [],
       bonds = [],
       small2 = [],
@@ -12334,7 +13747,7 @@ return true;`
     let last = -1;
     const chain = text.startsWith("*"),
       body = chain ? text.slice(1, -1) : text;
-    for (let n = 0; n < (chain ? times : 1); n++) {
+    for (let n = 0; n < (chain ? times2 : 1); n++) {
       const stack = [],
         ring = /* @__PURE__ */ new Map();
       let order = 0;
@@ -12410,8 +13823,8 @@ return true;`
     if (el === "N" && n === 3) return 107;
     return 109.471;
   }
-  function fold(text, times = 1) {
-    const g = read(text, times),
+  function fold(text, times2 = 1) {
+    const g = read(text, times2),
       n = g.el.length,
       at2 = [];
     let seed = 7;

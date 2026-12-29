@@ -106,17 +106,23 @@ How the reference sheets map onto the tiers:
    - It shows live Euler–Lagrange equations, energy balance and modes, and parts can be dragged.
 1. Panel plugin with the trig-polynomial engine in `src/`, with unit tests against hand-derived equations.
    - **Begun 2026-12-28.** The engine is `src/mechanics`; the mock-up is built from the same files. The plugin is `src/plugins/mechanics-builder`.
-   - In it: pivot, rod and bob, spring and bob, cart, sliding block, spring–damper, ball, ground, and since the second group pulley with blocks, guide pulley, rope and gear, with hits and friction between them; ten examples; play, reset, undo; dragging; every value of a part; energy books; Lagrange's equations; rows for the graph. A machine is kept in the plugin's settings, not in the saved graph.
+   - In it: pivot, rod and bob, spring and bob, cart, sliding block, spring–damper, ball, ground, and since the second group pulley with blocks, guide pulley, rope and gear, with hits and friction between them; since the third group circuits and motors; eighteen examples; play, reset, undo; dragging; every value of a part; energy books; Lagrange's equations; rows for the graph. A machine is kept in the plugin's settings, not in the saved graph.
    - A pulley's rope is one coordinate until a block lands or the rope goes slack (`src/mechanics/pulley.ts`); from there both blocks fly, tied by a rope that can only pull, until Reset.
    - A rope laid by hand winds onto a wheel and lifts off it without a jump in its length, and remembers how many turns it has made. Rows for the graph cannot hold such a rope, and the plugin says so.
    - **No part brings another** (Rafael, 2026-12-28). A cart is free: it falls, rolls on its wheels, tilts and runs off an edge. One on a level rail is a kind of its own, and the examples use it. A block can be loose, and a spring holds any two things.
    - **Ground** (`src/mechanics/curve.ts`) is a level floor, a straight piece, or a line drawn by hand, made of arcs that join smoothly; a place that is there twice is a corner. Either end can go on for ever. It is met from both sides.
    - **Trails:** each part can leave one, for as many seconds as is asked for, or for ever.
+   - **Circuits and motors** (third group, 2026-12-28; `src/mechanics/circuit.ts`): wire, batteries and alternating voltage, resistor, lamp, fuse, capacitor, coil, switches and relay, diode and LED, transistors, meters, motor, earth. Each button opens its kinds.
+     - Wires go from pin to pin, by two clicks or a drag, and keep to right angles. R turns a part. A click works a switch.
+     - A motor put on a gear, a pulley, a cart or a pivoted rod turns it, and is a generator when it is turned itself. Its rotor is part of the machine's Lagrangian, and its current is in the circuit's equations, which the panel writes by Kirchhoff's laws.
+     - One set of energy books for both: what the batteries give, what the parts hold and what turns to heat.
+     - Rows for the graph hold a circuit whose parts all obey straight laws, by its exact step. Lamps, diodes, LEDs, transistors and relays do not, and the plugin says so.
+     - Still in the mock-up only: logic, chips, solar cells, heat generators, and coils that share their flux.
    - Not yet: a rod does not hit a block, a channel does not stop a loose block, and a spring cannot hold a pulley's block.
    - Hard hits of a block on a hilly ground: in 90 random falls at most 0.13 J was unaccounted for.
    - Not possible yet: a rope tied to a pulley's own block or to a gear.
    - Tested by hand-derived equations for the double pendulum, the cart with a pendulum, the elastic pendulum, the Atwood machine with a heavy pulley and the gear pair, and live in Desmos.
-   - Still in the mock-up only, to be carried over group by group: motors and circuits, materials and breaking, water, wind and other fields, heat and phases, magnets and charges, bars and joints, robots, sounds, the graphs over time, and the other levels.
+   - Still in the mock-up only, to be carried over group by group: the rest of electronics, materials and breaking, water, wind and other fields, heat and phases, magnets and charges, bars and joints, robots, sounds, the graphs over time, and the other levels.
 2. Closed loops and multipliers: four-bar linkage, piston, pulleys and ropes.
 3. Contacts, friction and events: impacts, slack ropes, rolling, stick–slip.
 4. Bodies from imported 2D geometry, and inclines and bowls drawn as curves.

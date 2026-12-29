@@ -8,6 +8,7 @@
  * worked out any worse.
  */
 import {
+  Board,
   curveOf,
   derive,
   gearTrains,
@@ -22,6 +23,7 @@ import {
   PulleyWatch,
   regear,
   seatGear,
+  solve,
   stepsFor,
   trainOf,
   type LetGo,
@@ -29,12 +31,20 @@ import {
   type Part,
   type Program,
   type RopeDrawing,
+  type Element,
   type RopeStop,
   type System,
   type Train,
   type WinchView,
 } from "../../mechanics";
-import { isBody, isFree, isGuide, type Machine, type Point } from "./model";
+import {
+  isBody,
+  isFree,
+  isGuide,
+  namesOf,
+  type Machine,
+  type Point,
+} from "./model";
 
 /** a gear put this near to another one goes against its rim, m */
 const SNAP = 0.12;
@@ -56,6 +66,17 @@ interface Grip {
   off: Point;
   /** gears are turned by their rim, not pulled along */
   turn?: Turn;
+}
+/** a motor of the circuit that turns something in the machine */
+interface Geared {
+  e: Element;
+  /** how fast it turns: Σ gain · q̇ₖ */
+  gains: [k: number, gain: number][];
+  /** where the program keeps its current */
+  at: number;
+  /** its speed and what that gained a second, a step ago */
+  was: number;
+  rate: number;
 }
 /** a rope that has come off being ideal, and how long its pulley said it was then */
 interface Loose {
@@ -120,6 +141,11 @@ export class Simulation {
   /** something happened in the motion that is worth telling; whoever tells it takes it away */
   news: string | undefined;
   private readonly aux = new Float64Array(3);
+  /** the circuit, and those of its motors that turn something */
+  board!: Board;
+  private geared: Geared[] = [];
+  /** how far the circuit is ahead of the machine, s */
+  private ahead = 0;
 
   constructor(
     readonly machine: Machine,
@@ -144,7 +170,14 @@ export class Simulation {
       free.length = now;
       return { ...p, loose: free.state };
     });
-    this.sys = derive(parts, g, { collide: true, air, wind: 0 });
+    const names = namesOf(this.machine.comps);
+    const rotors = this.machine.comps.flatMap((c) => {
+      if (c.type !== "motor" || c.drives === undefined) return [];
+      const { K, ratio, mf: m, rf: r, b } = c.props;
+      const name = names.get(c.id)!.join("");
+      return [{ id: c.id, name, on: c.drives, K, ratio, m, r, b }];
+    });
+    this.sys = derive(parts, g, { collide: true, air, wind: 0, rotors });
     if (before) keepWound(before, this.sys);
     this.P = program(this.sys);
     this.N = numeric(this.sys);
@@ -165,7 +198,97 @@ export class Simulation {
     impact.left = 0;
     impact.near = impact.firm = false;
     this.stuck = undefined;
+    // what has not run yet starts as it is written
+    this.plugIn(this.ran);
     this.askRate();
+  }
+  /** the circuit, once it has run. By its own clock: the sheet's stands still within a picture */
+  private get ran(): Board | undefined {
+    const board = this.board as Board | undefined;
+    return board && board.t > 0 ? board : undefined;
+  }
+  /** the circuit put together, with what it held before, and its motors on their shafts */
+  private plugIn(before?: Board) {
+    const { comps, wires } = this.machine;
+    this.board = new Board(comps, wires, before);
+    this.ahead = 0;
+    this.geared = this.sys.rotors.map(({ id, current, gains }): Geared => {
+      const e = this.board.byId.get(id)!;
+      e.shaft = { J: 1, T: 0, b: 0 };
+      const at = this.sys.params.findIndex((p) => p.key === current);
+      this.P.p[at] = e.y;
+      const g = { e, gains, at, was: 0, rate: 0 };
+      g.was = e.om = this.speedAt(g);
+      return g;
+    });
+    this.feelShafts();
+  }
+  private angleAt({ gains }: Geared) {
+    return gains.reduce((s, [k, gain]) => s + gain * this.q[k], 0);
+  }
+  private speedAt({ gains }: Geared) {
+    return gains.reduce((s, [k, gain]) => s + gain * this.w[k], 0);
+  }
+  /**
+   * What each motor feels of the machine: the inertia at its shaft, 1/(cᵀM⁻¹c). The current of one also
+   * moves the others that hang together with it; they count as if they all did the same, so that no
+   * number of strong motors on one shaft drives another beyond its mark.
+   */
+  private feelShafts() {
+    const { geared, P } = this;
+    if (!geared.length) return;
+    const { n } = P;
+    const M = new Float64Array(n * n);
+    const { on } = P.quiet;
+    P.quiet.on = true;
+    P.dyn(this.q, this.w, M, new Float64Array(n));
+    P.quiet.on = on;
+    // solving works in the rows themselves, so each has its own
+    const rows = () =>
+      Array.from({ length: n }, (_, i) =>
+        Array.from(M.subarray(i * n, i * n + n))
+      );
+    const answers = geared.map(({ gains }) => {
+      const c = new Array<number>(n).fill(0);
+      for (const [k, gain] of gains) c[k] = gain;
+      return solve(rows(), c);
+    });
+    for (const { e, gains } of geared) {
+      const gives = answers.reduce(
+        (sum, z) =>
+          sum + Math.abs(gains.reduce((s, [k, x]) => s + x * (z?.[k] ?? 0), 0)),
+        0
+      );
+      e.shaft!.J = gives > 0 ? 1 / gives : 1;
+    }
+  }
+  /**
+   * The circuit goes on by h, just before the machine does. A motor's current makes its torque and the
+   * shaft's speed makes its voltage, both within the step: the shaft is taken to go on speeding up as
+   * it did, and to answer to the current on top of that.
+   */
+  private stepBoard(h: number) {
+    const { board, geared, P } = this;
+    const d = h - this.ahead;
+    this.ahead = Math.max(0, -d);
+    if (!(d > 0)) return;
+    for (const g of geared) {
+      const { e } = g;
+      const now = this.speedAt(g);
+      const rate = (now - g.was) / h;
+      // a hit is over and does not go on: the smaller of the last two, and nothing where they differ
+      const a = rate * g.rate > 0 ? Math.sign(rate) * Math.min(Math.abs(rate), Math.abs(g.rate)) : 0; // prettier-ignore
+      g.was = now;
+      g.rate = rate;
+      e.om = now;
+      e.shaft!.T = e.shaft!.J * a - e.c.props.K * e.mean;
+    }
+    board.step(d);
+    for (const { e, at } of geared) P.p[at] = e.mean;
+  }
+  /** work that the circuit's motors did on the machine while it went from where `at` was read, J */
+  private handedOver() {
+    return this.geared.map((g) => this.angleAt(g));
   }
   /**
    * How the teeth of a train are engaged. A gear with nothing on it is turned to where the first one's
@@ -215,9 +338,10 @@ export class Simulation {
         "No acceleration can be found here: something that moves has no mass, or is far too stiff.";
   }
   private readEnergy() {
-    if (!this.P.n) return 0;
+    const held = this.board.stored;
+    if (!this.P.n) return held;
     this.P.aux(this.q, this.w, this.aux);
-    return this.aux[0];
+    return this.aux[0] + held;
   }
 
   /** how high the ground is at x, the highest that is not above y; −∞ where there is none */
@@ -255,12 +379,14 @@ export class Simulation {
     this.t = this.P.clock.t = 0;
     this.P.setTime(0);
     this.stuck = undefined;
+    this.plugIn();
     this.askRate();
     this.resetBooks();
   }
   private resetBooks() {
     this.E0 = this.readEnergy();
     this.workIn = this.lost = 0;
+    this.board.given = this.board.heat = 0;
   }
   /** put elsewhere by hand while it stood still: before it has run, that is where it starts */
   settle() {
@@ -328,27 +454,43 @@ export class Simulation {
       }
     this.t = this.P.clock.t = t;
     this.P.setTime(t);
-    this.E0 = this.readEnergy() - this.workIn + this.lost - off;
+    this.E0 = this.readEnergy() - this.gained + this.spent - off;
   }
 
   // ---------------------------------------------------------------- moving
   /** goes on by `span` seconds of its own time, or as far as fits in a picture. Returns how far */
   advance(span: number): number {
-    if (!this.P.n || !(span > 0) || this.stuck !== undefined) return 0;
+    if (this.still || !(span > 0) || this.stuck !== undefined) return 0;
     const began = this.now();
+    const whole = this.fuses();
+    this.feelShafts();
     const steps = Math.max(1, Math.ceil(span * this.rate - 1e-9));
     let h = span / steps;
     let done = 0;
     for (let i = 1; span - done > 1e-9 * h; i++) {
       const d = Math.min(h, span - done);
       if (this.carried) this.moveAxle(d);
+      // a rope that comes off puts another circuit in place of this one, with the same in it
+      if (!this.board.empty) this.stepBoard(d);
+      if (!this.P.n) {
+        done += d;
+        if (this.now() - began > BUDGET) break;
+        continue;
+      }
+      const from = this.handedOver();
       const [a, b] = this.P.rk4(this.q, this.w, d);
       this.workIn += a;
       this.lost += b;
+      // the torque of a motor is no work from outside: the circuit's books have it
+      this.handedOver().forEach((to, k) => {
+        const { e } = this.geared[k];
+        this.workIn -= e.c.props.K * e.mean * (to - from[k]);
+      });
       // after very many hits in one step the engine stops in the middle of it
       const { left } = impact;
       impact.left = 0;
       done += d - left;
+      this.ahead += left;
       if (this.watch.any && d > left) {
         const free = this.watch.step(this.q, this.w, d - left);
         if (free) {
@@ -356,7 +498,8 @@ export class Simulation {
           h = Math.min(h, 1 / this.rate);
         }
       }
-      if ((left > 0 || i % 32 === 0) && this.now() - began > BUDGET) break;
+      const ask = left > 0 || i % 32 === 0 || !this.board.empty;
+      if (ask && this.now() - began > BUDGET) break;
     }
     this.t += done;
     this.pace += (done / span - this.pace) / 20;
@@ -367,6 +510,13 @@ export class Simulation {
         "The motion blew up: something has no mass, or is far too stiff. Reset, and give it other values.";
       return 0;
     }
+    if (!this.board.V.every(Number.isFinite)) {
+      this.stuck =
+        "The circuit has no answer with these values. Reset, and give it others.";
+      return 0;
+    }
+    if (this.fuses() < whole)
+      this.news = "A fuse melted: more than twice its rated current. Reset puts it back."; // prettier-ignore
     if (P.smooth && began - this.asked > ASK) this.askRate();
     this.follow();
     return done;
@@ -406,10 +556,62 @@ export class Simulation {
   }
   /** joules that the books do not account for: how well it is worked out */
   get balance() {
-    return this.readEnergy() - this.E0 - this.workIn + this.lost;
+    return this.readEnergy() - this.E0 - this.gained + this.spent;
   }
   get spent() {
-    return this.lost;
+    return this.lost + this.board.heat;
+  }
+  /** what came in from outside: by hands and wind, and from the sources of the circuit */
+  private get gained() {
+    return this.workIn + this.board.given;
+  }
+  /** nothing here can move, and no current can flow */
+  get still() {
+    return !this.P.n && this.board.empty;
+  }
+  private fuses() {
+    return this.board.parts.filter((e) => e.c.type === "fuse" && !e.blown)
+      .length;
+  }
+  /**
+   * Something about the circuit is changed. Where no motor of it is on the machine, and none comes on
+   * it, the machine's own equations stay as they are.
+   */
+  rewire(edit: () => void, onMachine = false) {
+    const { comps } = this.machine;
+    if (onMachine || comps.some((c) => c.drives !== undefined)) {
+      this.change(edit);
+      return;
+    }
+    const off = this.balance;
+    edit();
+    this.stuck = undefined;
+    this.plugIn(this.ran);
+    if (this.t > 0)
+      this.E0 = this.readEnergy() - this.gained + this.spent - off;
+    else this.resetBooks();
+  }
+  /** the middle of what a motor turns there */
+  axleOf(id: string): Point | undefined {
+    const p = this.part(id);
+    if (!p) return undefined;
+    if (p.type === "cart")
+      return this.local(id, 0, -p.props.h / 2 - p.props.rw);
+    if (p.type === "rod") return this.mountOf(p);
+    return [p.props.x, p.props.y];
+  }
+  comp(id: string | null | undefined) {
+    return this.machine.comps.find((c) => c.id === id);
+  }
+  /** a switch is turned by hand. Before it has run, that is how it starts */
+  press(id: string, closed: boolean) {
+    const c = this.comp(id);
+    if (!c) return;
+    if (this.t === 0) {
+      if (closed) c.closed = true;
+      else delete c.closed;
+    }
+    this.board.press(id, closed);
   }
   index(part: string, slot: string) {
     return this.sys.coords.findIndex((c) => c.part === part && c.slot === slot);

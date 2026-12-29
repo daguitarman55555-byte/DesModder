@@ -3,30 +3,48 @@
  * the machine running on the paper, and only disabling the plugin takes it away.
  */
 import type { Calc } from "#globals";
-import { fitStroke, type Part, type RopeStop } from "../../mechanics";
+import {
+  COMPS,
+  fitStroke,
+  type CompType,
+  type Part,
+  type Pin,
+  type RopeStop,
+} from "../../mechanics";
 import { draw, hit, trackOf, type Hit, type View } from "./drawing";
 import {
+  STEP,
+  addComp,
   addPart,
+  addWire,
   canCarry,
   canTie,
+  canTurn,
   defaultsOf,
   emptyMachine,
   isBob,
   isBody,
+  pinAt,
   readMachine,
+  removeElectric,
   removePart,
+  samePin,
+  tidyJoints,
   type Machine,
+  type Placed,
   type Point,
   type ShelfType,
   isFree,
   isRail,
   WHEEL,
 } from "./model";
+import { WIRE_ASKS, WIRE_GOES, askOf, type CircuitKind } from "./circuitKinds";
 import { KINDS, type Kind } from "./kinds";
 import { Overlay } from "./Overlay";
 import { LOCKED, Simulation } from "./Simulation";
 import { sendToGraph } from "./toGraph";
 import { Trails } from "./trails";
+import { Flow, snap, under } from "./wiring";
 
 const UNDO = 60;
 const round = (x: number) => +x.toFixed(3);
@@ -90,6 +108,16 @@ export class Session {
   angles = true;
   /** the kind of part in hand */
   kind: Kind | null = null;
+  /** the part of a circuit in hand, and how it is turned */
+  electric: CircuitKind | null = null;
+  private turned = 0;
+  /** the pin that a wire is being led from, and whether it is by a drag */
+  private wireFrom: Pin | null = null;
+  private pressed: Point | null = null;
+  /** a part of a circuit that is being moved: from where, and how far beside the pointer */
+  private carrying: { comp: Placed; from: Point; off: Point } | null = null;
+  private held: string | null = null;
+  private readonly flow = new Flow();
   /** what to tell, below the shelf */
   told = "";
   private from: From | null = null;
@@ -121,19 +149,23 @@ export class Session {
           chosen: this.chosen,
           angles: this.angles,
           trails: this.trails.all,
+          flow: this.flow,
+          held: this.inHand(),
           ghost:
-            this.tool && this.pointer
-              ? {
-                  from: this.stroke
-                    ? this.stroke
-                    : this.from
-                      ? [this.fromPlace(this.from)]
-                      : this.begun
-                        ? [this.begun]
-                        : this.laid.map((st) => st.at),
-                  to: this.pointer,
-                }
-              : undefined,
+            this.wireFrom && this.pointer
+              ? { from: [this.pinPlace(this.wireFrom)], to: this.pointer }
+              : this.tool && this.pointer
+                ? {
+                    from: this.stroke
+                      ? this.stroke
+                      : this.from
+                        ? [this.fromPlace(this.from)]
+                        : this.begun
+                          ? [this.begun]
+                          : this.laid.map((st) => st.at),
+                    to: this.pointer,
+                  }
+                : undefined,
         }),
       {
         press: (at) => this.press(at),
@@ -152,6 +184,9 @@ export class Session {
   }
   get machine(): Machine {
     return this.sim.machine;
+  }
+  get isEmpty() {
+    return !this.machine.parts.length && !this.machine.comps.length;
   }
   private get view(): View {
     return this.overlay.view;
@@ -174,7 +209,7 @@ export class Session {
 
   // ---------------------------------------------------------------- time
   play() {
-    if (this.playing || !this.machine.parts.length) return;
+    if (this.playing || this.isEmpty) return;
     this.playing = true;
     this.last = 0;
     this.frame = requestAnimationFrame(this.tick);
@@ -196,6 +231,7 @@ export class Session {
     this.dragging = null;
     this.sim.restart();
     this.trails.clear();
+    this.flow.clear();
     this.told = "";
     this.changed(false);
   }
@@ -203,7 +239,9 @@ export class Session {
     // a slow picture never slows the motion down, unless it is slower than 20 a second
     const real = this.last ? Math.min(0.05, (now - this.last) / 1000) : 1 / 60;
     this.last = now;
+    const before = this.sim.t;
     this.sim.advance(Math.max(0, real) * this.machine.speed);
+    this.flow.step(this.sim, this.sim.t - before);
     if (this.sim.news !== undefined) {
       this.told = this.sim.news;
       this.sim.news = undefined;
@@ -247,10 +285,11 @@ export class Session {
     this.sim.letGo();
     this.sim = new Simulation(machine);
     this.chosen = this.from = this.dragging = null;
-    this.kind = null;
+    this.kind = this.electric = this.wireFrom = this.carrying = null;
     this.laid = [];
     this.told = "";
     this.trails.clear();
+    this.flow.clear();
     const { view } = machine;
     if (undoable && view) this.look(view);
     this.changed(true);
@@ -321,13 +360,63 @@ export class Session {
     this.snapshot();
     this.dragging = null;
     this.told = "";
-    this.sim.letGo();
-    this.sim.change(() => {
-      removePart(this.machine, id);
-    });
+    this.wireFrom = this.carrying = null;
+    if (this.sim.part(id)) {
+      this.sim.letGo();
+      this.sim.change(() => {
+        removePart(this.machine, id);
+      });
+    } else this.sim.rewire(() => removeElectric(this.machine, id));
     this.chosen = null;
     this.trails.note(this.sim, 0);
     this.changed(true);
+  }
+  /** a value of a part of the circuit */
+  setComp(id: string, key: string, value: number) {
+    const c = this.sim.comp(id);
+    if (!c || !Number.isFinite(value) || c.props[key] === value) return;
+    this.snapshot();
+    this.told = "";
+    this.sim.rewire(() => {
+      c.props[key] = value;
+    });
+    this.changed(true);
+  }
+  /** what a motor turns; undefined: a flywheel of its own */
+  setDrives(id: string, part: string | undefined) {
+    const c = this.sim.comp(id);
+    if (!c || c.drives === part) return;
+    this.snapshot();
+    this.sim.rewire(() => {
+      if (part === undefined) delete c.drives;
+      else c.drives = part;
+    }, true);
+    this.changed(true);
+  }
+  /** a quarter turn to the left, of what is in hand or else of what is chosen */
+  turn() {
+    if (this.electric) {
+      this.turned = (this.turned + 1) % 4;
+      this.overlay.request();
+      return;
+    }
+    const c = this.sim.comp(this.chosen);
+    if (!c || c.type === "joint") return;
+    this.snapshot();
+    c.turn = (c.turn + 1) % 4;
+    this.touching(c);
+    this.changed(true);
+  }
+  pressSwitch(id: string, closed: boolean) {
+    if (this.sim.t === 0 && this.sim.comp(id)?.type === "switch")
+      this.snapshot();
+    this.sim.press(id, closed);
+    this.changed(true);
+  }
+  /** the current in a wire, A */
+  readonly currentIn = (id: string) => this.flow.current.get(id) ?? 0;
+  isClosed(id: string) {
+    return this.sim.board.byId.get(id)?.closed ?? false;
   }
   /** how long a part's trail is seen, s; 0: it has none */
   setTrail(id: string, lasts: number) {
@@ -369,6 +458,8 @@ export class Session {
   /** a kind of part to place, or its first kind where only the type is told; again, or null: none */
   take(what: Kind | ShelfType | null) {
     const kind = typeof what === "string" ? KINDS[what][0] : what;
+    this.electric = null;
+    this.dropWire();
     // what was begun and led to nothing is nothing to undo
     if (this.from !== null || this.laid.length > 0) this.dropSame();
     this.stroke = this.begun = null;
@@ -383,12 +474,289 @@ export class Session {
       : "";
     this.changed(true, false);
   }
+  /** a kind of part of a circuit to place; again, or null: none */
+  takeElectric(kind: CircuitKind | null) {
+    const same = this.electric === kind;
+    if (this.kind) this.take(null);
+    this.dropWire();
+    this.electric = same ? null : kind;
+    this.turned = kind?.comp === "npn" || kind?.comp === "nmos" ? 0 : this.turned; // prettier-ignore
+    this.pointer = undefined;
+    this.told = this.electric ? askOf(this.electric) : "";
+    this.changed(true, false);
+  }
+  private inHand(): Placed | undefined {
+    const { electric, pointer } = this;
+    if (!electric || electric.comp === "wire" || !pointer) return undefined;
+    return {
+      id: "",
+      type: electric.comp,
+      x: snap(pointer[0]),
+      y: snap(pointer[1]),
+      turn: this.turned,
+      props: { nm: 625, ...electric.props },
+      closed: electric.closed,
+    };
+  }
+
+  // ---------------------------------------------------------------- circuits
+  private pinPlace([id, k]: Pin): Point {
+    return pinAt(this.sim.comp(id)!, k);
+  }
+  /** pins of others that lie where this part's do are joined with them */
+  private touching(c: Placed) {
+    const { comps, wires } = this.machine;
+    const found: [Pin, Pin][] = [];
+    COMPS[c.type].pins.forEach((_, k) => {
+      const [x, y] = pinAt(c, k);
+      for (const o of comps)
+        if (o !== c)
+          COMPS[o.type].pins.forEach((_, j) => {
+            const [a, b] = pinAt(o, j);
+            if (Math.hypot(a - x, b - y) < 1e-6)
+              found.push([
+                [c.id, k],
+                [o.id, j],
+              ]);
+          });
+    });
+    const joined = ([a, b]: [Pin, Pin]) =>
+      wires.some(
+        (w) =>
+          (samePin(w.a, a) && samePin(w.b, b)) ||
+          (samePin(w.a, b) && samePin(w.b, a))
+      );
+    const fresh = found.filter((f) => !joined(f));
+    if (fresh.length)
+      this.sim.rewire(() => {
+        for (const [a, b] of fresh) addWire(this.machine, a, b);
+      });
+  }
+  /** a click with a part of a circuit in hand */
+  private putElectric(kind: CircuitKind, type: CompType, at: Point) {
+    const on =
+      type === "motor" ? hit(this.sim, this.view, at)?.part : undefined;
+    const drives = canTurn(on) ? on!.id : undefined;
+    let place: Point = [snap(at[0]), snap(at[1])];
+    if (type === "joint" && under(this.sim, this.view, at)?.what === "wire") {
+      this.snapshot();
+      const [id] = this.pinHere(at, false)!;
+      this.electric = null;
+      this.told = "";
+      this.chosen = id;
+      this.changed(true);
+      return;
+    }
+    const { comps } = this.machine;
+    const free = ([x, y]: Point) =>
+      !comps.some(
+        (c) => Math.abs(c.x - x) < 4 * STEP && Math.abs(c.y - y) < 3 * STEP
+      );
+    if (drives !== undefined) {
+      // beside what it turns, where there is room
+      const [x, y] = this.sim.axleOf(drives)!;
+      const { r, R, rw } = on!.props;
+      const far = 0.9 + (on!.type === "gear" ? r : on!.type === "pulley" ? R : (rw ?? 0)); // prettier-ignore
+      const spots = [
+        [0, -1],
+        [1.4, 0],
+        [-1.4, 0],
+        [0, 1],
+        [0, -2],
+      ].map(([a, b]): Point => [snap(x + a * far), snap(y + b * far)]);
+      place = spots.find(free) ?? spots[0];
+    }
+    if (comps.some((c) => c.x === place[0] && c.y === place[1])) {
+      this.say("There is a part there already. Click another place.");
+      return;
+    }
+    this.snapshot();
+    let made!: Placed;
+    this.sim.rewire(() => {
+      made = addComp(this.machine, type, place, {
+        props: kind.props,
+        turn: this.turned,
+        ...(kind.closed && { closed: true }),
+        ...(drives !== undefined && { drives }),
+      });
+    }, drives !== undefined);
+    this.touching(made);
+    this.electric = null;
+    this.told = "";
+    this.chosen = made.id;
+    this.changed(true);
+  }
+  /** the pin that a click here means: one, the nearest of a part, or a new joint on a wire */
+  private pinHere(at: Point, corner: boolean): Pin | undefined {
+    const found = under(this.sim, this.view, at);
+    if (found?.what === "pin") return found.pin;
+    if (found?.what === "comp") {
+      const { comp } = found;
+      const far = (k: number) => {
+        const [x, y] = pinAt(comp, k);
+        return Math.hypot(x - at[0], y - at[1]);
+      };
+      const all = COMPS[comp.type].pins.map((_, k) => k);
+      return [comp.id, all.reduce((a, b) => (far(b) < far(a) ? b : a))];
+    }
+    if (found) {
+      const { wire } = found;
+      let joint!: Placed;
+      this.sim.rewire(() => {
+        joint = addComp(this.machine, "joint", found.at.map(round) as Point);
+        this.machine.wires = this.machine.wires.filter((w) => w !== wire);
+        addWire(this.machine, wire.a, [joint.id, 0]);
+        addWire(this.machine, [joint.id, 0], wire.b);
+      });
+      return [joint.id, 0];
+    }
+    if (!corner) return undefined;
+    let joint!: Placed;
+    this.sim.rewire(() => {
+      joint = addComp(this.machine, "joint", [snap(at[0]), snap(at[1])]);
+    });
+    return [joint.id, 0];
+  }
+  /** the wire in hand goes to here. `corner`: in an empty place it bends and goes on */
+  private leadTo(at: Point, corner: boolean) {
+    const from = this.wireFrom!;
+    const empty = !under(this.sim, this.view, at);
+    if (empty && !corner) {
+      this.dropWire();
+      return;
+    }
+    const to = this.pinHere(at, corner)!;
+    if (samePin(from, to)) return;
+    this.sim.rewire(() => {
+      addWire(this.machine, from, to);
+    });
+    if (empty) this.wireFrom = to;
+    else {
+      this.wireFrom = null;
+      this.electric = null;
+      this.told = "";
+      this.dropSame();
+    }
+    this.changed(true);
+  }
+  /** a wire that leads nowhere goes, with the corners that it has made */
+  private dropWire() {
+    if (!this.wireFrom) return;
+    this.wireFrom = null;
+    this.sim.rewire(() => tidyJoints(this.machine));
+    this.dropSame();
+    this.told = "";
+    this.changed(true);
+  }
+  /** a press on the circuit: true where it was for it */
+  private pressElectric(at: Point): boolean {
+    const { electric } = this;
+    this.pressed = at;
+    this.pointer = at;
+    if (this.wireFrom) {
+      this.leadTo(at, true);
+      this.pressed = null;
+      return true;
+    }
+    if (electric && electric.comp !== "wire") {
+      this.putElectric(electric, electric.comp, at);
+      return true;
+    }
+    const found = under(this.sim, this.view, at);
+    if (electric !== null || found?.what === "pin") {
+      if (!found) {
+        this.say(WIRE_ASKS);
+        return true;
+      }
+      this.toPaper();
+      this.snapshot();
+      this.wireFrom = this.pinHere(at, false)!;
+      this.told = WIRE_GOES;
+      this.changed(true);
+      return true;
+    }
+    // small things of the machine lie over a wire
+    if (!found || (found.what === "wire" && hit(this.sim, this.view, at)?.part.type === "ball")) return false; // prettier-ignore
+    this.toPaper();
+    if (found.what === "wire") {
+      this.choose(found.wire.id);
+      return true;
+    }
+    const { comp } = found;
+    this.choose(comp.id);
+    this.snapshot();
+    if (comp.type === "button") {
+      this.held = comp.id;
+      this.pressSwitch(comp.id, true);
+    }
+    const from: Point = [comp.x, comp.y];
+    this.carrying = { comp, from, off: [comp.x - at[0], comp.y - at[1]] };
+    return true;
+  }
+  private dragElectric(at: Point): boolean {
+    if (this.wireFrom) {
+      this.pointer = at;
+      this.overlay.request();
+      return true;
+    }
+    const { carrying } = this;
+    if (!carrying) return false;
+    const { comp, off } = carrying;
+    const [x, y] = [snap(at[0] + off[0]), snap(at[1] + off[1])];
+    if (x === comp.x && y === comp.y) return true;
+    // a click with an unsteady hand moves nothing
+    if (this.near(at)) return true;
+    comp.x = x;
+    comp.y = y;
+    this.overlay.request();
+    this.listener?.(false);
+    return true;
+  }
+  private near(at: Point) {
+    const { left, right, width } = this.view;
+    const [x, y] = this.pressed ?? at;
+    return (Math.hypot(at[0] - x, at[1] - y) * width) / (right - left) < 6;
+  }
+  private releaseElectric(): boolean {
+    if (this.held !== null) {
+      const id = this.held;
+      this.held = null;
+      this.pressSwitch(id, false);
+    }
+    if (this.wireFrom) {
+      // pressed and let go on the pin, it follows the pointer from here on
+      if (this.pressed && this.pointer && !this.near(this.pointer))
+        this.leadTo(this.pointer, false);
+      this.pressed = null;
+      return true;
+    }
+    const { carrying } = this;
+    this.carrying = null;
+    if (!carrying) return false;
+    const { comp, from } = carrying;
+    const moved = comp.x !== from[0] || comp.y !== from[1];
+    if (moved) this.touching(comp);
+    this.dropSame();
+    if (!moved && comp.type === "switch")
+      this.pressSwitch(comp.id, !this.isClosed(comp.id));
+    this.changed(true);
+    return true;
+  }
+  /** the keys are for the part from here on, and not for the row of the graph that had them */
+  private toPaper() {
+    if (isTyping(document.activeElement))
+      (document.activeElement as HTMLElement).blur();
+    // a row that stays chosen would be deleted by a second Backspace
+    this.host.calc.controller.dispatch({ type: "set-none-selected" });
+  }
+
   /** the key that took the last part away is still down */
   private erased = false;
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.key === "Backspace" || e.key === "Delete") {
       if (!e.repeat) this.erased = false;
-      const erase = !e.repeat && this.chosen !== null && !this.tool;
+      const busy = this.tool ?? this.electric ?? this.wireFrom;
+      const erase = !e.repeat && this.chosen !== null && !busy;
       if (e.ctrlKey || e.altKey || e.metaKey || isTyping(e.target)) return;
       if (erase) {
         this.remove();
@@ -399,6 +767,20 @@ export class Session {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;
+    }
+    const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+    if (plain && !isTyping(e.target)) {
+      const turns = this.electric ?? this.sim.comp(this.chosen);
+      const r = e.key.toLowerCase() === "r" && Boolean(turns);
+      const stop =
+        e.key === "Escape" && Boolean(this.electric ?? this.wireFrom);
+      if (r) this.turn();
+      else if (stop) this.takeElectric(null);
+      if (r || stop) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
     }
     if (!this.tool) return;
     const typing =
@@ -810,7 +1192,15 @@ export class Session {
       this.overlay.request();
       return true;
     }
-    return hit(this.sim, this.view, at) !== undefined;
+    if (this.electric ?? this.wireFrom) {
+      this.pointer = at;
+      this.overlay.request();
+      return true;
+    }
+    return (
+      under(this.sim, this.view, at) !== undefined ||
+      hit(this.sim, this.view, at) !== undefined
+    );
   }
   private press(at: Point): boolean {
     if (this.kind?.how === "drawn") {
@@ -822,14 +1212,11 @@ export class Session {
       this.use(this.tool, at);
       return true;
     }
+    if (this.pressElectric(at)) return true;
     const found = hit(this.sim, this.view, at);
     this.choose(found?.part.id ?? null);
     if (!found) return false;
-    // the keys are for the part from here on, and not for the row of the graph that had them
-    if (isTyping(document.activeElement))
-      (document.activeElement as HTMLElement).blur();
-    // a row that stays chosen would be deleted by a second Backspace
-    this.host.calc.controller.dispatch({ type: "set-none-selected" });
+    this.toPaper();
     const { part: p, slot } = found;
     const r = this.sim.handle(p.id, slot) ?? at;
     this.grabbed = [r[0] - at[0], r[1] - at[1]];
@@ -845,6 +1232,7 @@ export class Session {
     return true;
   }
   private drag(at: Point) {
+    if (this.dragElectric(at)) return;
     if (this.stroke) {
       this.stroke.push(at);
       this.pointer = at;
@@ -868,6 +1256,7 @@ export class Session {
     this.changed(false);
   }
   private release() {
+    if (this.releaseElectric()) return;
     if (this.stroke) {
       this.endStroke();
       return;
