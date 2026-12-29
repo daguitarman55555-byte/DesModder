@@ -33,10 +33,11 @@ uniform vec4 uObstacle;
 uniform sampler2D uSolidA, uSolidB;
 uniform vec4 uSolid; // corners up and across, 1 where there are any
 uniform float uSolidMix;
-float shapes(vec2 p) {
+vec2 each(vec2 p) { // to what is filled, and to curves
   vec2 c = (p.yx / uH + 0.5) / uSolid.xy;
-  return mix(texture(uSolidA, c).r, texture(uSolidB, c).r, uSolidMix);
+  return mix(texture(uSolidA, c).rg, texture(uSolidB, c).rg, uSolidMix);
 }
+float shapes(vec2 p) { vec2 d = each(p); return min(d.x, d.y); }
 // Distance to the nearest solid in the tank.
 float solid(vec2 p) {
   float d = uObstacle.w > 0. ? length(p - uObstacle.xy) - uObstacle.z : 1e3;
@@ -185,7 +186,29 @@ vec4 look(vec2 p) {
     float lit = p.y < uH ? min(texture(uLight, vec2(uv.x, 1.5 * uH / uDomain.y)).r, 3.) : 1.;
     return vec4(vec3(0.36, 0.41, 0.44) * (0.75 + 0.25 * lit), 1.);
   }
+  // Nothing is drawn over the graph's shapes: Desmos draws them. The solver
+  // keeps water a cell off a curve, and here it is drawn right up to it.
+  // A curve that moves off leaves a gap thinner than the solver can tell,
+  // which no air could get into: water a cell further out closes it.
+  vec2 seen = p, beyond = p;
+  float still = 1.;
+  if (uSolid.z > 0.) {
+    vec2 gap = each(p);
+    if (gap.x < 0.) return vec4(0.);
+    float d = min(gap.x, gap.y), e = 0.35 * uH;
+    if (d < 1.8 * uH) {
+      vec2 off = vec2(shapes(p + vec2(e, 0.)) - shapes(p - vec2(e, 0.)), shapes(p + vec2(0., e)) - shapes(p - vec2(0., e)));
+      off /= max(length(off), 1e-6);
+      beyond += (1.8 * uH - d) * off;
+      p += max(0.8 * uH - d, 0.) * off;
+    }
+    still = smoothstep(0.8 * uH, 3. * uH, d);
+  }
   vec4 f = field(p);
+  if (beyond != p) {
+    vec4 g = field(beyond);
+    if (water(g) > water(f)) { f = g; p = beyond; }
+  }
   vec2 s = slope(p, 0.8 * uH);
   float w = water(f);
   float g = max(length(vec2(dFdx(w), dFdy(w))), 1e-4);
@@ -194,7 +217,7 @@ vec4 look(vec2 p) {
   // How far inside the surface, in cells: flat faces read 0.5 at the surface.
   float deep = clamp((w - 0.5) / max(length(s) * uH, 0.15), 0., 4.);
   float bend = exp(-1.4 * deep);
-  vec3 back = behind(p + s * uH * 0.055 * bend);
+  vec3 back = behind(seen + still * s * uH * 0.055 * bend);
   // Light taken up over the tank's breadth (30 cm) and the depth above it.
   float above = 0.;
   for (int k = 1; k <= 12; k++) above += smoothstep(0.3, 0.7, level(p + vec2(0., 0.035 * float(k)))) * 0.035;
@@ -235,8 +258,8 @@ vec4 look(vec2 p) {
   float white = froth(p, thick) * smoothstep(0.03, 0.3, thick);
   white = max(white, 0.75 * smoothstep(0.35, 1., thick));
   c = mix(c, vec3(0.95, 0.975, 0.985) * (0.86 + 0.1 * min(sun, 1.4)), 0.92 * white);
-  if (solids()) {
-    float d = solid(p);
+  if (uObstacle.w > 0.) {
+    float d = length(p - uObstacle.xy) - uObstacle.z;
     c *= 1. - 0.25 * exp(-max(d, 0.) / (0.8 * uH));
   }
   return vec4(c * inside, inside);
@@ -244,15 +267,6 @@ vec4 look(vec2 p) {
 void main() {
   vec2 p = uv * uDomain;
   o = look(p);
-  if (uSolid.z > 0. && p.x > uH && p.x < uDomain.x - uH && p.y > uH) {
-    // Glass in the graph's own colours, with an edge.
-    float d = shapes(p), px = fwidth(p.x);
-    float body = 1. - smoothstep(-px, 0., d);
-    float edge = 1. - smoothstep(0.75 * px, 1.5 * px, abs(d + px));
-    vec3 glass = mix(behind(p), vec3(0.42, 0.47, 0.50), 0.22);
-    glass = mix(glass, vec3(0.24, 0.29, 0.32), 0.75 * edge);
-    o = mix(o, vec4(glass, 1.), body);
-  }
   if (uObstacle.w > 0.) {
     float px = fwidth(p.x), d = length(p - uObstacle.xy) - uObstacle.z;
     float disc = 1. - smoothstep(0., px, d);
@@ -475,11 +489,11 @@ export class WaterView {
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
-      gl.R16F,
+      gl.RG16F,
       Math.round(height / h),
       Math.round(width / h),
       0,
-      gl.RED,
+      gl.RG,
       gl.FLOAT,
       solid
     );

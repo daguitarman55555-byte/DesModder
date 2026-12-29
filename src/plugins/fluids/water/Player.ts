@@ -79,6 +79,9 @@ export class Player {
   private keys: Key[] = [];
   private pending = 0;
   private at = 0;
+  /** How far the solver has been asked to go, and how late shapes come. */
+  private asked = 0;
+  private late = 0;
   private automatic = 1 / 2;
   private gap = 1;
   private costs: Costs[] = [];
@@ -96,10 +99,17 @@ export class Player {
     return this.wanted === "auto" ? this.automatic : this.wanted;
   }
 
+  /** How fast the water really goes now: not at all where it waits. */
+  get pace() {
+    return this.at === 0 || this.waiting ? 0 : this.speed;
+  }
+
   reset() {
     this.keys = [];
     this.pending = 0;
     this.at = 0;
+    this.asked = 0;
+    this.late = 0;
     this.gap = 1;
     this.costs = [];
     this.warming = WARMING;
@@ -157,19 +167,38 @@ export class Player {
     this.request();
   }
 
-  private request() {
+  /**
+   * When a shape drawn now is to be there, which the solver must not have
+   * passed. Always as long after, so that it moves as evenly as it was drawn:
+   * solves are asked for in bunches, and the first took all of the way.
+   */
+  due(moving: boolean) {
+    const gap = (this.gap * this.speed) / 60;
+    const need = Math.max(this.asked - this.at, (this.wantedAhead + 1) * gap);
+    const before = moving ? this.late - this.speed / 600 : 0;
+    this.late = Math.max(need, before);
+    return this.at + this.late;
+  }
+
+  private get wantedAhead() {
     const lead = this.dragging ? LEAD_DRAGGING : LEAD;
     this.extra = Math.min(this.extra, LONGEST_LEAD / lead);
-    const wanted = Math.max(
+    return Math.max(
       // At the start, enough of them to have timed the solver.
       this.at === 0 ? WARMING + ENOUGH + 1 : 2,
       Math.ceil((lead * this.extra * 60) / this.gap)
     );
+  }
+
+  private request() {
+    const wanted = this.wantedAhead;
     let ahead = this.pending;
     for (const key of this.keys) if (key.time > this.at) ahead++;
     for (; ahead < wanted; ahead++) {
       this.pending++;
-      this.solve((this.gap * this.speed) / 60);
+      const duration = (this.gap * this.speed) / 60;
+      this.asked += duration;
+      this.solve(duration);
     }
   }
 

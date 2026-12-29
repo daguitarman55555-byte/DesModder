@@ -47,7 +47,7 @@ knows only a disc.
 
 ## Graphs in the water
 
-![a parabola and a disc in a dam break](assets/fluids-graphs.png)
+![an ellipse turning in still water](assets/fluids-graphs.png)
 
 Curves stand in the water as thin walls and shaded regions as solids:
 functions, implicit equations and inequalities, parametric and polar curves,
@@ -74,10 +74,28 @@ drawn something anew and at no other time.
 - **A curve that closes on water** with no way out asks for the impossible, and
   drove some of it to 30 m/s. With graphs in the tank no face of the grid
   passes 6 m/s; falling the tank's height gives 3.4.
-- **Motion.** A new outline is moved to over a frame, never jumped to, and how
-  fast the distance falls is how fast the surface pushes. Two places of a thin
-  wall half mixed are neither, so the wall is thickened by what the mixing
-  takes. Nothing moves faster than 2 m/s.
+- **One curve.** Nothing is drawn over the user's graph. The solver works ahead
+  of the screen, so a moving curve used to be drawn twice: by Desmos where it
+  is, and by the water where the water had it, up to 16 pixels apart. Now
+  Desmos draws its own curve, with its own colours, from the points it had at
+  the moment the shown water is at (`water/HeldCurves.ts`). Paused or stopped,
+  the curve is Desmos's again.
+- **Motion.** Every outline carries the time it is due, and the solver takes it
+  there point by point (`water/morph.js`), through all the places Desmos drew
+  it in. Mixing two maps of distances instead put a fast wall up to 46 mm off;
+  this is within 0.1 mm. How fast the distance falls is how fast the surface
+  pushes. No step takes a wall further than half a cell, or water passes it.
+  Desmos samples a curve anew as it moves, with more points or fewer, so the
+  points of functions are paired by where they are, not by their number.
+- **Up to the line.** The solver keeps water a cell off a curve, and behind one
+  that moves off a little more. No air could get in there, and it is less than
+  the solver can tell, so the water is drawn up to the line.
+- **Appearing.** A curve typed while the water runs did not come from anywhere,
+  so it pushes with no speed. Counted as a wall flown in from eight cells off,
+  it threw 7700 particles at 4 m/s.
+- **Even steps.** The pressure sets out from the last step's, scaled by the
+  lengths of the two. After a sliver of a step that was hundreds of times too
+  much, so no step is a sliver and the scale is at most 4.
 - **Playing sliders keep the water's time.** Where the water runs in slow
   motion a slider went on by the clock, and hit it as many times too fast.
 
@@ -88,10 +106,14 @@ drawn something anew and at no other time.
 | Still water over a disc, median speed                | 0.06 cm/s      | 0.06 cm/s      | 0     |
 | Particles that pass a wall pushed at 36 cm/s for 4 s | 0 of 5814      | 0 of 24272     | 0     |
 
-A step with a still shape costs 10% more than one without, a new outline
-0.4 ms at 1 cm and 0.7 ms at 5 mm, all of it on the water's own thread. The
-shape in the water is shown up to a tenth of a second behind the curve that
-Desmos draws, as long as the solver is ahead of the screen.
+Water and a curve on the move agree on the screen within 0.1 to 0.2 pixels,
+and 1 pixel at worst, whether a slider plays or the curve is moved by hand.
+Drawing it costs the page about 0.7 ms a frame for the water and 0.4 ms each
+time Desmos draws its curve again.
+
+A step with a still shape costs 10% more than one without at 1 cm. At 5 mm the
+pressure takes a third longer beside a graph: the coarser grids cannot see a
+thin wall, and too short a solve let go jets of 5 m/s.
 
 ## How long it holds
 

@@ -9,8 +9,12 @@
  * surface there comes on.
  */
 
+import { Morph } from "./morph.js";
+
 /** Distances further than this many cells are all the same to the water. */
 const FAR = 8;
+/** What is nearer to a surface than this, in cells, tells how it moves. */
+const NEAR = 3;
 /** Half of a curve's thickness as a wall, in cells: thinner ones leak. */
 const HALF_WALL = 1;
 /** How soon a shape is where the graph has it: a frame, in seconds of water. */
@@ -19,11 +23,22 @@ const CATCH_UP = 1 / 60;
  * Nothing moves faster than this, metres a second. A slider plays by the
  * clock on the wall, and water in slow motion would take it for a bullet.
  */
-const FASTEST = 2;
+const FASTEST = 3;
 /** The furthest a wall is taken along whole, in cells; else it dissolves. */
 const WHOLE = 4;
+/**
+ * The soonest a shape gets anywhere, seconds of water. Desmos rounds a slider,
+ * and in slow motion a picture is half a millisecond after the last: a tenth
+ * of a millimetre too far was 20 cm/s too fast, and drove jets of 5 m/s.
+ */
+export const SMOOTH = 1 / 240;
 /** A face less open than this is shut. */
 const SHUT = 0.01;
+/**
+ * The most a shape moves in a step, in cells. Under a wall's half, less the
+ * half cell where a corner grid cannot tell its sides: at 0.8 it leaked at 5 mm.
+ */
+export const WALL_STEP = 0.5;
 
 export class Solids {
   constructor(fNumX, fNumY, h) {
@@ -43,6 +58,10 @@ export class Solids {
     this.to = pair();
     this.now = pair();
     this.gone = 1;
+    /** The time all of the way takes, seconds of water. */
+    this.over = CATCH_UP;
+    /** The number of the shapes come from, and of those gone to. */
+    this.number = { from: 0, to: 0 };
     /** Counts the shapes' changes, for whoever draws them. */
     this.drawn = 0;
     this.far = { fill: 0, wall: 0 };
@@ -80,21 +99,95 @@ export class Solids {
     this.open.fill(1);
   }
 
-  /** Where the shapes are to be from now on; `at once` for a scene's start. */
-  aim(shapes, atOnce = false) {
+  /**
+   * Where the shapes are to be `over` seconds from now; `at once` for a
+   * scene's start.
+   */
+  aim(shapes, atOnce = false, over = CATCH_UP) {
     const to = rasterize(shapes, this);
     let fresh = atOnce;
-    // The same curve sampled again for another view of the paper is not.
+    // The same curve sampled again for another view of the paper is not. In
+    // the same view the least move counts: saved up, it came as a blow.
+    const view = String(shapes.seen);
+    const least = view === this.view ? 1e-4 : 0.05;
+    this.view = view;
     for (const kind of ["fill", "wall"])
-      fresh ||= furthest(to[kind], this.to[kind]) > 0.05 * this.h;
+      fresh ||=
+        furthest(to[kind], this.to[kind], NEAR * this.h) > least * this.h;
+    const { number = this.number.to } = shapes;
+    if (atOnce) this.number.from = number;
+    else if (fresh) this.number.from = this.reached;
+    this.number.to = number;
     if (!fresh) return;
-    const { from, now } = this;
+    const { from, now, h } = this;
+    const begun = this.lines(this.gone);
     for (const kind of ["fill", "wall"]) {
       from[kind].set(atOnce ? to[kind] : now[kind]);
-      this.far[kind] = furthest(to[kind], from[kind]);
+      this.far[kind] = furthest(to[kind], from[kind], NEAR * h);
     }
     this.to = to;
+    this.over = Math.max(over, SMOOTH);
+    this.shapes = shapes;
+    const apart = Math.max(this.far.fill, this.far.wall);
+    this.morph =
+      atOnce || !begun
+        ? undefined
+        : Morph.between(begun, shapes, Math.max(2 * apart, 2 * h));
+    this.still = undefined;
+    if (this.morph) {
+      const { still } = this.morph;
+      if (still.fills.length + still.walls.length > 0)
+        this.still = rasterize({ ...still, seen: shapes.seen }, this);
+    }
     this.gone = 0;
+  }
+
+  /** The shapes' own outlines this much of the way, if they are known. */
+  lines(gone) {
+    const { morph, shapes } = this;
+    if (gone >= 1 || !shapes) return shapes;
+    if (!morph) return undefined;
+    const { fills, walls } = morph.at(gone);
+    const { still } = morph;
+    // In the order they come in, or none would find its own again.
+    const order = (kind, moved) => {
+      let m = 0;
+      return shapes[kind].map((b) =>
+        still[kind].includes(b) ? b : moved[m++]
+      );
+    };
+    return { fills: order("fills", fills), walls: order("walls", walls) };
+  }
+
+  /** Seconds until they are there. */
+  get left() {
+    return Math.max((1 - this.gone) * this.over, 1e-5);
+  }
+
+  /** How fast they go, metres a second. */
+  get pace() {
+    if (this.gone >= 1) return 0;
+    return Math.min(
+      Math.max(this.far.fill, this.far.wall) / this.over,
+      FASTEST
+    );
+  }
+
+  /** The number of the shapes now, and between two on the way from one. */
+  get reached() {
+    const { from, to } = this.number;
+    return from + (to - from) * Math.min(1, this.gone);
+  }
+
+  /** Both distances of every corner, for whoever draws the water. */
+  both() {
+    const { fill, wall } = this.now;
+    const out = new Float32Array(2 * fill.length);
+    for (let c = 0; c < fill.length; c++) {
+      out[2 * c] = fill[c];
+      out[2 * c + 1] = wall[c];
+    }
+    return out;
   }
 
   /** Moves everything on by dt and measures the faces, where any did move. */
@@ -123,22 +216,45 @@ export class Solids {
   advance(dt) {
     const { h, shape, speed, from, to, now, far } = this;
     this.moving = this.gone < 1;
-    // Half a cell a step at most, or a wall passes over particles.
     const way = Math.max(far.fill, far.wall, 1e-9);
-    const step = Math.min(0.5 * h, FASTEST * dt) / way;
-    this.gone = Math.min(1, this.gone + Math.min(dt / CATCH_UP, step));
-    const { gone } = this;
-    // Half way between two places a thin wall is in neither: what the two
-    // leave of it there is made up for.
-    const thin = far.wall < WHOLE * h ? Math.min(gone, 1 - gone) * far.wall : 0;
+    // Less than a wall's half a step (nextDt sees to it that this is enough),
+    // or it passes over particles.
+    const step = Math.min(WALL_STEP * h, FASTEST * dt) / way;
+    this.gone = Math.min(1, this.gone + Math.min(dt / this.over, step));
+    if (this.gone > 1 - 1e-6) this.gone = 1;
+    const { gone, still } = this;
+    const near = NEAR * h;
     let least = Infinity;
+    let thin = 0;
+    let a0 = to.fill;
+    let b0 = to.wall;
+    let mix = gone;
+    if (this.morph && gone < 1) {
+      const moved = rasterize(
+        { ...this.morph.at(gone), seen: this.shapes.seen },
+        this
+      );
+      a0 = moved.fill;
+      b0 = moved.wall;
+      if (still)
+        for (let c = 0; c < a0.length; c++) {
+          a0[c] = Math.min(a0[c], still.fill[c]);
+          b0[c] = Math.min(b0[c], still.wall[c]);
+        }
+      mix = 1;
+    } else if (far.wall < WHOLE * h)
+      // Half way between two places a thin wall is in neither: what the two
+      // leave of it there is made up for.
+      thin = Math.min(gone, 1 - gone) * far.wall;
     for (let c = 0; c < shape.length; c++) {
-      const a = from.fill[c] + gone * (to.fill[c] - from.fill[c]);
-      const b = from.wall[c] + gone * (to.wall[c] - from.wall[c]) - thin;
+      const a = from.fill[c] + mix * (a0[c] - from.fill[c]);
+      const b = from.wall[c] + mix * (b0[c] - from.wall[c]) - thin;
       now.fill[c] = a;
       now.wall[c] = b;
       const d = Math.min(a, b);
-      speed[c] = (shape[c] - d) / dt;
+      // What was not there before did not come from anywhere: it has no speed.
+      const came = this.morph || from.fill[c] < near || from.wall[c] < near;
+      speed[c] = came ? (shape[c] - d) / dt : 0;
       shape[c] = d;
       if (d < least) least = d;
     }
@@ -249,10 +365,16 @@ function share(a, b) {
   return open < SHUT ? 0 : open;
 }
 
-function furthest(a, b) {
+/**
+ * The most a surface moves between two distances. Looked for near either:
+ * further off they are rough, and cut short.
+ */
+function furthest(a, b, near) {
   let most = 0;
-  for (let c = 0; c < a.length; c++)
+  for (let c = 0; c < a.length; c++) {
+    if (Math.abs(a[c]) > near && Math.abs(b[c]) > near) continue;
     most = Math.max(most, Math.abs(a[c] - b[c]));
+  }
   return most;
 }
 

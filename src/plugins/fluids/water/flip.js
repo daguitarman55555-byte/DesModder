@@ -20,7 +20,7 @@
  * [i h, (i+1) h] x [j h, (j+1) h]; u sits on its left face, v on its bottom
  * face. Columns 0 and fNumX-1 and row 0 are walls; the top is open.
  */
-import { Solids } from "./solids.js";
+import { Solids, WALL_STEP } from "./solids.js";
 
 const FLUID = 0;
 const AIR = 1;
@@ -37,10 +37,12 @@ const DRIFT_GIVE = 1e-2;
  * pocket it threw some five cells, through a curve's wall of two.
  */
 export const DRIFT_REACH = 0.25;
+/** The most a solve's start is scaled up by, from a step of another length. */
+export const WARMEST = 4;
 /**
  * The fastest water goes between graphs, m/s: a curve that closes on water
  * with no way out drove some of it to 36. It falls the tank's height at 3.4,
- * and no graph moves faster than 2.
+ * and no graph moves faster than 3.
  */
 export const SPURT = 6;
 
@@ -146,8 +148,8 @@ export class FlipFluid {
   }
 
   /** The graph's shapes, metres; `atOnce` also takes the water out of them. */
-  setShapes(shapes, atOnce = false) {
-    this.solids.aim(shapes, atOnce);
+  setShapes(shapes, atOnce = false, over = undefined) {
+    this.solids.aim(shapes, atOnce, over);
     if (!atOnce) return;
     this.updateSolids(1);
     const { pos, vel, r, solids } = this;
@@ -785,7 +787,10 @@ export class FlipFluid {
       // the drift solve's unknown, a displacement over dt, shrinks with it.
       // Rescaling the drift start the main solve's way made 5 mm sloshing
       // blow up (slosh-energy.cjs).
-      const scale = key === "drift" ? ws.dtPrev / dt : dt / ws.dtPrev;
+      const scale = Math.min(
+        WARMEST,
+        key === "drift" ? ws.dtPrev / dt : dt / ws.dtPrev
+      );
       for (let k = 0; k < count; k++) {
         const c = list[k];
         q[c] = ws.prevQ[c] * scale;
@@ -1258,7 +1263,13 @@ export class FlipFluid {
   nextDt(left, o) {
     const g = Math.hypot(o.gx ?? 0, o.gy ?? -9.81);
     const speed = Math.max(this.maxSpeed + Math.sqrt(5 * this.h * g), 1e-6);
-    return Math.min(left, o.maxDt ?? 1 / 60, ((o.cfl ?? 1) * this.h) / speed);
+    const wall = (0.99 * WALL_STEP * this.h) / Math.max(this.solids.pace, 1e-9);
+    return Math.min(
+      left,
+      wall,
+      o.maxDt ?? 1 / 60,
+      ((o.cfl ?? 1) * this.h) / speed
+    );
   }
 
   /**

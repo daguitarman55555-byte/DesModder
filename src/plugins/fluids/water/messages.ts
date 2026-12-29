@@ -6,6 +6,10 @@ export interface Shapes {
   fills: Float32Array[];
   /** Curves, which stand as thin walls. */
   walls: Float32Array[];
+  /** Counts the shapes sent. */
+  number?: number;
+  /** When they are to be there, seconds of water. */
+  due?: number;
   /** The part of the paper they were read from: x and y from, x and y to. */
   seen?: [number, number, number, number];
 }
@@ -41,10 +45,13 @@ export interface Key {
   spray: Float32Array<ArrayBuffer>;
   disc: Disc;
   /**
-   * Signed distance to the graph's shapes on the corners of the cells, column
-   * by column; null for none, and left out where it is as before.
+   * Signed distance to the graph's filled shapes and to its curves, in turn,
+   * on the corners of the cells, column by column; null for none, and left out
+   * where it is as before.
    */
   solid?: Float32Array<ArrayBuffer> | null;
+  /** Which shapes these are: between two numbers, on the way between them. */
+  shapes?: number;
 }
 
 export interface FromSolver {

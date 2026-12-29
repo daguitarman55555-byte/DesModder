@@ -136,3 +136,79 @@ test("water shut in under a curve stays there, and lies still", () => {
   run(f, 2);
   expect(under()).toBe(before);
 });
+
+/** A parabola as Desmos samples it, the points moving with it. */
+const parabola = (at: number) =>
+  Array.from({ length: 121 }, (_, k) => {
+    const x = -0.1 + k * 0.01;
+    return [x, 0.15 + 2.8 * (x - at) ** 2];
+  }).flat();
+
+test("a curve that appears in still water pushes it about no more", () => {
+  const f = tank(0.6, 0.3);
+  f.fill(H, H, 0.6 + H, 0.2);
+  run(f, 0.1);
+  const shapes = { fills: [], walls: [new Float32Array(parabola(0.3))] };
+  f.setShapes(shapes, false, 1 / 120);
+  let most = 0;
+  for (let k = 0; k < 12; k++) {
+    run(f, 1 / 120);
+    for (let i = 0; i < f.numParticles; i++)
+      most = Math.max(most, Math.hypot(f.vel[2 * i], f.vel[2 * i + 1]));
+  }
+  expect(f.solids.hasShape).toBe(true);
+  // It was given the speed of a wall come from eight cells away.
+  expect(most).toBeLessThan(0.25);
+});
+
+test("a curve on its way is where its points are, and there when due", () => {
+  const f = tank(1.2, 0.6);
+  const shapes = (at: number) => ({
+    fills: [],
+    walls: [new Float32Array(parabola(at))],
+  });
+  f.setShapes(shapes(0.5), true);
+  // Two cells sideways in a thirtieth of a second.
+  f.setShapes(shapes(0.52), false, 1 / 30);
+  const { solids } = f;
+  const disc = { active: false };
+  for (let k = 0; k < 4; k++) solids.update(1 / 240, disc);
+  // Half way in half the time, to a hundredth of a cell.
+  const [half] = solids.lines(solids.gone).walls;
+  const there = parabola(0.51);
+  let off = 0;
+  for (let i = 0; i < half.length; i += 2)
+    if (there[i + 1] < 0.6)
+      off = Math.max(off, Math.abs(half[i + 1] - there[i + 1]));
+  expect(solids.gone).toBeCloseTo(0.5, 6);
+  expect(off).toBeLessThan(0.05 * H);
+  for (let k = 0; k < 4; k++) solids.update(1 / 240, disc);
+  expect(solids.gone).toBe(1);
+  const [last] = solids.lines(1).walls;
+  expect(Array.from(last)).toEqual(Array.from(shapes(0.52).walls[0]));
+});
+
+test("a shaded floor on the move only lifts the water, however sampled", () => {
+  const f = tank(1, 0.6);
+  f.fill(H, H, 1 + H, 0.31);
+  // Desmos samples a curve anew as it moves, with more points or fewer.
+  const floor = (t: number) => {
+    const n = 90 + Math.round(9 * Math.sin(97 * t));
+    const curve = Array.from({ length: n + 1 }, (_, k) => {
+      const x = -0.05 + (1.15 * k) / n;
+      return [x, 0.125 + 0.06 * Math.sin(12 * x - 2.6 * t)];
+    }).flat();
+    const fill = [...curve, 1.1, -1000, -0.05, -1000];
+    return { fills: [new Float32Array(fill)], walls: [] };
+  };
+  f.setShapes(floor(0), true);
+  let most = 0;
+  for (let k = 1; k <= 45; k++) {
+    f.setShapes(floor(k / 60), false, 1 / 60);
+    run(f, 1 / 60);
+    for (let i = 0; i < f.numParticles; i++)
+      most = Math.max(most, Math.hypot(f.vel[2 * i], f.vel[2 * i + 1]));
+  }
+  // The floor itself moves at 0.16; torn off it, the water went at 7.
+  expect(most).toBeLessThan(0.9);
+});

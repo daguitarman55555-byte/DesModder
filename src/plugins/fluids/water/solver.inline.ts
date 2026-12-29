@@ -7,6 +7,7 @@ import { FlipFluid } from "./flip.js";
 import { GpuFlip } from "./gpu-flip.js";
 import type { Drag, FromSolver, Shapes, ToSolver } from "./messages";
 import { DISC_RADIUS, sceneOf } from "./scenes";
+import { SMOOTH } from "./solids.js";
 import { Spray } from "./Spray";
 
 // APIC through the grid, pressure to convergence, one cell a step at most:
@@ -27,6 +28,8 @@ const OPTIONS = {
 const GPU_BELOW = 0.01 - 1e-9;
 /** The disc moves no faster than this, in metres a second. */
 const FASTEST_DISC = 3;
+/** Shorter than any step may be, seconds. */
+const SLIVER = 0.001;
 /** How soon it is where the pointer is, in seconds of water. */
 const CATCH_UP = 0.02;
 
@@ -37,8 +40,8 @@ let drive: ((dt: number, dragging: boolean) => void) | undefined;
 let spray = new Spray();
 let drag: Drag = { active: false, x: 0, y: 0 };
 let paddle = false;
-/** Shapes that have come since the last step; only the newest count. */
-let shapes: Shapes | undefined;
+/** The shapes drawn since the last picture, for the next to go through. */
+let shapes: Shapes[] = [];
 let drawn = -1;
 
 function start(m: Extract<ToSolver, { type: "start" }>) {
@@ -56,7 +59,7 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
   });
   scene.setup(fluid);
   fluid.setShapes(m.shapes, true);
-  shapes = undefined;
+  shapes = [];
   drawn = -1;
   drive = scene.driver?.(fluid);
   paddle = scene.id === "paddle";
@@ -90,16 +93,30 @@ function moveDisc(dt: number) {
 
 function solve(duration: number) {
   const begun = performance.now();
-  if (shapes) fluid.setShapes(shapes);
-  shapes = undefined;
-  let left = duration;
+  // Through every place Desmos drew the shapes in, each when it is due.
+  const end = fluid.time + duration;
   let steps = 0;
-  while (left > 1e-9) {
-    const dt = fluid.nextDt(left, OPTIONS);
+  while (end - fluid.time > 1e-9) {
+    const { solids, time } = fluid;
+    if (solids.gone >= 1 && shapes.length > 0) {
+      // The last one due by then: in slow motion they come far closer together.
+      while (shapes.length > 1 && (shapes[1].due ?? 0) <= time + SMOOTH)
+        shapes.shift();
+      const next = shapes.shift()!;
+      const due = next.due ?? 0;
+      // No sliver of a step between where it is due and the picture.
+      const at = Math.abs(due - end) < SLIVER ? end : due;
+      fluid.setShapes(next, false, at - time);
+    }
+    // To where it is due, and no further: the next is another way to go.
+    let left = end - time;
+    if (solids.gone < 1 && left - solids.left > SLIVER) ({ left } = solids);
+    // Even steps: the pressure sets out from the last step's, scaled by the
+    // two's lengths, and after a sliver that was hundreds of times too much.
+    const dt = left / Math.ceil(left / fluid.nextDt(left, OPTIONS) - 1e-6);
     moveDisc(dt);
     drive?.(dt, drag.active);
     fluid.step(dt, OPTIONS);
-    left -= dt;
     steps++;
   }
   // The GPU's steps are only queued until something waits for them.
@@ -139,7 +156,8 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
       pos,
       spray: spray.of(fluid),
       disc: { ...fluid.obstacle },
-      ...(news && { solid: solids.hasShape ? solids.shape.slice() : null }),
+      ...(news && { solid: solids.hasShape ? solids.both() : null }),
+      shapes: solids.reached,
     },
     cost: {
       step: steps > 0 ? stepMs / steps : 0,
@@ -154,7 +172,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
   if (m.type === "drag") ({ drag } = m);
-  else if (m.type === "shapes") ({ shapes } = m);
+  else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
     start(m);
     send();

@@ -27,7 +27,7 @@
  * Needs flip.js first (it borrows nextDt, advance, volume, front and
  * surfaceAt). Works on the page and in a worker (OffscreenCanvas).
  */
-import { DRIFT_REACH, FlipFluid, SPURT } from "./flip.js";
+import { DRIFT_REACH, FlipFluid, SPURT, WARMEST } from "./flip.js";
 import { Solids } from "./solids.js";
 
 const PW = 512; // particle texture width
@@ -1358,8 +1358,8 @@ export class GpuFlip {
   }
 
   // ---------------------------------------------------------- solids
-  setShapes(shapes, atOnce = false) {
-    this.solids.aim(shapes, atOnce);
+  setShapes(shapes, atOnce = false, over = undefined) {
+    this.solids.aim(shapes, atOnce, over);
     if (!atOnce) return;
     this.updateSolids(1);
     const { pending, solids, r } = this;
@@ -1615,7 +1615,10 @@ export class GpuFlip {
     this.updateSolids(dt);
     const apic = o.transfer === "apic" ? 1 : 0;
     const gridAdvect = o.advect === "grid";
-    const cgIters = o.cgIters ?? 6;
+    // The coarser grids cannot see a curve's thin wall, so with one the solve
+    // comes on slowly: 6 left a tenth of the error, and jets of 5 m/s.
+    const graph = this.solids.hasShape;
+    const cgIters = o.cgIters ?? (graph ? 8 : 6);
     const every = o.driftEvery ?? 4;
     this.stepCount++;
     const drift = o.compensateDrift !== false && this.stepCount % every === 0;
@@ -1712,9 +1715,12 @@ export class GpuFlip {
 
     // Pressure, from last step's rescaled to this step's length.
     const warm = o.warmStart !== false;
-    const scaleMain = warm && this.dtPrev.main > 0 ? dt / this.dtPrev.main : 0;
+    const scaleMain =
+      warm && this.dtPrev.main > 0
+        ? Math.min(WARMEST, dt / this.dtPrev.main)
+        : 0;
     this.cutNow = this.lastCut = cutSurface;
-    this.solve(this.q, 0, cgIters, scaleMain);
+    this.solve(this.q, 0, cgIters, scaleMain, o.smoothing ?? (graph ? 2 : 1));
     this.dtPrev.main = dt;
     this.lastPcgIters = cgIters;
     this.run("project", { vel0: this.vel0, qT: this.q.a, cellT: this.cell }, [
@@ -1758,7 +1764,9 @@ export class GpuFlip {
     // Drift correction, by position only.
     if (drift) {
       const scaleDrift =
-        warm && this.dtPrev.drift > 0 ? this.dtPrev.drift / dt : 0;
+        warm && this.dtPrev.drift > 0
+          ? Math.min(WARMEST, this.dtPrev.drift / dt)
+          : 0;
       this.solve(this.qd, 1, o.driftCgIters ?? 2, scaleDrift);
       this.dtPrev.drift = dt;
       this.run(

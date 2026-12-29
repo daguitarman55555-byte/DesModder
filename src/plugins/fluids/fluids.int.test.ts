@@ -230,6 +230,49 @@ testWithPage(
     expect(first.onCurve).toBe(0);
     expect(first.inDisc).toBe(0);
 
+    // While the disc moves, Desmos draws it where the water shown has it.
+    const apart = await driver.evaluate(async () => {
+      const { water } = DSM.fluids as any;
+      const grapher = Calc.controller.getGrapher() as any;
+      const middle = (points: ArrayLike<number>) => {
+        let [low, high] = [Infinity, -Infinity];
+        for (let i = 0; i < points.length; i += 2) {
+          low = Math.min(low, points[i]);
+          high = Math.max(high, points[i]);
+        }
+        return (low + high) / 2;
+      };
+      const sent = new Map<number, number>();
+      const tell = water.tell.bind(water);
+      water.tell = (m: any) => {
+        if (m.type === "shapes")
+          sent.set(m.shapes.number, 5 * middle(m.shapes.fills[0]));
+        tell(m);
+      };
+      let [most, seen, k] = [0, 0, 1.5];
+      for (let n = 0; n < 60; n++) {
+        k += n < 30 ? 0.01 : -0.01;
+        Calc.setExpression({ id: "k", latex: `k=${k.toFixed(3)}` });
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const { from, to, mix } = water.player.shown;
+        const at = from.shapes + mix * (to.shapes - from.shapes);
+        const wet = sent.get(Math.round(at));
+        const held = water.curves.held?.get("disc");
+        const drawn = held ?? grapher.graphSketches.disc.branches;
+        // Desmos's branchMode 7 is a region's outline.
+        const outline = drawn.find(
+          (b: any) => b.branchMode === 7 && b.segments.length > 0
+        );
+        if (wet === undefined || !outline) continue;
+        seen++;
+        most = Math.max(most, Math.abs(wet - middle(outline.segments[0])));
+      }
+      delete water.tell;
+      return { most, seen };
+    });
+    expect(apart.seen).toBeGreaterThan(20);
+    expect(apart.most).toBeLessThan(0.011);
+
     // The disc goes through the water, and what the bowl holds stays in it.
     for (let k = 1.5; k < 3.4; k += 0.1)
       await driver.evaluate(async (k) => {

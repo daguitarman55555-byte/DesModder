@@ -5,6 +5,7 @@
 import type { Calc } from "#globals";
 import { GraphShapes, type Paper } from "./graphShapes";
 import type { FromSolver, Key, Shapes, Tank, ToSolver } from "./messages";
+import { HeldCurves } from "./HeldCurves";
 import { Player } from "./Player";
 import { SCENES, sceneOf, type SceneId } from "./scenes";
 import { SliderClock, type Ticking } from "./SliderClock";
@@ -119,14 +120,20 @@ export class WaterSession {
 
   private readonly graph: GraphShapes;
   private readonly sliders: SliderClock;
+  private readonly curves: HeldCurves;
+  /** Shapes sent to the solver so far. */
+  private sent = 0;
   private movedAt = -Infinity;
   private shapedAt = -Infinity;
   private solid: Key["solid"];
+  /** Whether anything of the graph was sent to stand in the tank. */
+  private standing = false;
 
   constructor(private readonly host: WaterHost) {
     this.graph = new GraphShapes(host.paper);
+    this.curves = new HeldCurves(() => host.paper.getGrapher());
     this.sliders = new SliderClock(host.paper, () =>
-      this.running && this.playing && this.solid ? this.speed : 1
+      this.running && this.playing && this.standing ? this.player.pace : 1
     );
   }
 
@@ -182,6 +189,8 @@ export class WaterSession {
     this.worker ??= this.hire();
     this.graph.forget();
     const shapes = this.shapes() ?? { fills: [], walls: [] };
+    this.curves.release();
+    this.stand(shapes);
     this.solid = undefined;
     this.tell({
       type: "start",
@@ -203,6 +212,7 @@ export class WaterSession {
     this.worker?.terminate();
     this.worker = undefined;
     this.unmount();
+    this.curves.release();
     this.player.reset();
     this.host.changed();
   }
@@ -211,10 +221,13 @@ export class WaterSession {
   dispose() {
     this.stop();
     this.sliders.detach();
+    this.curves.detach();
   }
 
   setPlaying(playing: boolean) {
     this.playing = playing;
+    // Paused, the graph is the user's to move.
+    if (!playing) this.curves.release();
     this.before = 0;
     this.request();
     this.host.changed();
@@ -364,11 +377,20 @@ export class WaterSession {
     };
   }
 
+  /** Numbers what is about to be sent, and notes what is drawn with it. */
+  private stand(shapes: Shapes) {
+    shapes.number = ++this.sent;
+    this.curves.note(shapes.number);
+    this.standing = shapes.fills.length + shapes.walls.length > 0;
+  }
+
   private draw(now: number) {
     const begun = performance.now();
     if (this.playing && this.tank && begun - this.movedAt > VIEW_RESTS) {
       const shapes = this.shapes();
       if (shapes) {
+        shapes.due = this.player.due(begun - this.shapedAt < STILL_MOVING);
+        this.stand(shapes);
         this.tell({ type: "shapes", shapes });
         this.shapedAt = begun;
       }
@@ -383,7 +405,11 @@ export class WaterSession {
     const { shown } = this.player;
     const { canvas, view, tank } = this;
     if (canvas && view && tank && shown && canvas.width > 0) {
-      if (now - this.paperAt > PAPER_AGE && this.paper) {
+      const { from, to, mix } = shown;
+      const number =
+        (from.shapes ?? 0) + mix * ((to.shapes ?? 0) - (from.shapes ?? 0));
+      const moved = this.playing && this.curves.show(number);
+      if ((moved || now - this.paperAt > PAPER_AGE) && this.paper) {
         this.paperAt = now;
         view.setPaper(this.paper);
       }
@@ -459,6 +485,8 @@ export class WaterSession {
     };
     this.host.calc.observe(BOUNDS, () => {
       this.movedAt = performance.now();
+      // Curves are drawn only as far as they are seen, so none from before.
+      this.curves.release();
       stale();
     });
     this.host.calc.observeEvent(CHANGED, stale);
