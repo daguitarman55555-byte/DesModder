@@ -23,6 +23,19 @@ export type CertainSign = (
 ) => 1 | 0 | -1;
 
 /**
+ * The same over a box, where −1 means below 0 everywhere, or undefined
+ * everywhere: a surface can touch 0 without passing it.
+ */
+export type CertainSign3 = (
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  z0: number,
+  z1: number
+) => 1 | 0 | -1;
+
+/**
  * What the ranges are worked out with. U is set where the function may be
  * undefined. A part undefined all over is the empty range from ∞ to −∞,
  * which ends as "above 0 nowhere", as it should.
@@ -251,11 +264,12 @@ class Writer {
 }
 
 const SHAPE =
-  /^var fn = \(function\(x,y\)\{"use strict"; ?(?:var [\w,]+;)?\s*([^]*?)return ([^;]*);\}\);/;
+  /^var fn = \(function\(x,y(,z)?\)\{"use strict"; ?(?:var [\w,]+;)?\s*([^]*?)return ([^;]*);\}\);/;
 
 /**
  * The text of a function of (BuiltIn, _C) that gives a CertainSign, for the
- * text of a function of x and y as Desmos compiles it. Undefined if it holds
+ * text of a function of x and y, or a CertainSign3 for one of x, y and z,
+ * as Desmos compiles it. Undefined if it holds
  * a loop or anything else not understood.
  */
 export function certainSignCode(source: string): string | undefined {
@@ -263,7 +277,7 @@ export function certainSignCode(source: string): string | undefined {
   if (!m) return undefined;
   const writer = new Writer();
   try {
-    for (const line of m[1].split(";")) {
+    for (const line of m[2].split(";")) {
       if (line.trim() === "") continue;
       const step = /^\s*(_\d+)=([^]*)$/.exec(line);
       const value = step && parse(step[2]);
@@ -271,12 +285,13 @@ export function certainSignCode(source: string): string | undefined {
       const { lo, hi } = writer.range(value);
       writer.code.push(`const ${step[1]}_l=${lo},${step[1]}_h=${hi};`);
     }
-    const value = parse(m[2]);
+    const value = parse(m[3]);
     if (!value) return undefined;
     const { lo, hi } = writer.range(value);
-    return `${HELPERS}return ($x_l,$x_h,$y_l,$y_h)=>{U=false;
+    const below = m[1] ? `${hi}<0&&(!U||${lo}>${hi})` : `${hi}<=0`;
+    return `${HELPERS}return ($x_l,$x_h,$y_l,$y_h${m[1] ? ",$z_l,$z_h" : ""})=>{U=false;
 ${writer.code.join("\n")}
-return ${hi}<=0?-1:${lo}>0&&!U?1:0}`;
+return ${below}?-1:${lo}>0&&!U?1:0}`;
   } catch (e) {
     if (e instanceof Refused) return undefined;
     throw e;

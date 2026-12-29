@@ -6,6 +6,9 @@ import type { Compiled } from "./desmosChunk";
 import { packGraphs, unpackGraphs } from "./packBranches";
 import { type Domain, implicitCurve, startChange } from "./implicitCurves";
 import { keepIntegral } from "./keptIntegral";
+import { surfaceMesh } from "./surfaceMesh";
+import { implicitSurface } from "./implicitSurface";
+import type { CertainSign3 } from "./certainSign";
 import { PlacedCurve } from "./placedCurve";
 
 /** Give `curve` a function that is compiled the first time it is read. */
@@ -44,6 +47,9 @@ export const faster = {
   rememberLast,
   startChange,
   keepIntegral,
+  surfaceMesh,
+  implicitSurface: (s: Parameters<typeof implicitSurface>[0]) =>
+    implicitSurface(s, certainSignOf<CertainSign3>(s.f)),
   implicitCurve: (f: Parameters<typeof implicitCurve>[0], domain: Domain) =>
     implicitCurve(f, domain, certainSignOf(f)),
   /** Whether each list holds a fraction. Desmos never changes a list. */

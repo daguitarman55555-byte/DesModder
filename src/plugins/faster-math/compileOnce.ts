@@ -74,8 +74,8 @@ const madeFrom = new WeakMap<
   { source: string; builtIn: unknown; constants: unknown[] }
 >();
 
-/** For a function of x and y that `compileOnce` gave. */
-export function certainSignOf(fn: object): CertainSign | undefined {
+/** For a function of x and y, or of x, y and z, that `compileOnce` gave. */
+export function certainSignOf<T = CertainSign>(fn: object): T | undefined {
   const from = madeFrom.get(fn);
   if (!from) return undefined;
   const { source, builtIn, constants } = from;
@@ -92,9 +92,7 @@ export function certainSignOf(fn: object): CertainSign | undefined {
     if (signs.size >= MOST_KEPT) signs.delete(signs.keys().next().value!);
     signs.set(source, factory);
   }
-  return factory?.(builtIn, undefined, constants, undefined) as
-    | CertainSign
-    | undefined;
+  return factory?.(builtIn, undefined, constants, undefined) as T | undefined;
 }
 
 /** What `new Function(…, source)(…)` in Desmos gives, compiled once. */
@@ -119,7 +117,7 @@ export function compileOnce(
   const all =
     lifted.numbers.length > 0 ? [...constants, ...lifted.numbers] : constants;
   const fn = factory(builtIn, errorMsg, all, meta);
-  if (lifted.source.startsWith("var fn = (function(x,y)"))
+  if (/^var fn = \(function\(x,y(,z)?\)/.test(lifted.source))
     madeFrom.set(fn, { source: lifted.source, builtIn, constants: all });
   return fn;
 }

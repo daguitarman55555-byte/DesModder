@@ -7,8 +7,8 @@ accurate, what it covers, and what comes next. Asked for by Rafael on
 ## What he decided
 
 - Only shortcuts that are exact, apart from ordinary rounding.
-- Someone without the extension may see the slow graph, or undefined for a
-  huge number. Saved equations are never changed.
+- Someone without the extension may see the slow graph, or undefined for a huge
+  number. Saved equations are never changed.
 - Huge numbers (to 10^(300!)) in rows first, not on the axes, shown like
   `3.1415926536×10^{300^{300}}`.
 - Order after sums: lists, implicit equations, 3D, ordinary curves.
@@ -19,12 +19,12 @@ accurate, what it covers, and what comes next. Asked for by Rafael on
 
 ## How it works
 
-Desmos compiles every function to JavaScript text, for curves, single values
-and derivatives alike. One replacement sends that text through
-`optimizeLoops`. A Σ or Π always compiles to a loop of one fixed shape; where
-its terms are understood, a function that finds the total another way goes in
-front. The original loop stays below it, and runs whenever the shortcut does
-not answer with a finite number. Any loop not understood is left alone.
+Desmos compiles every function to JavaScript text, for curves, single values and
+derivatives alike. One replacement sends that text through `optimizeLoops`. A Σ
+or Π always compiles to a loop of one fixed shape; where its terms are
+understood, a function that finds the total another way goes in front. The
+original loop stays below it, and runs whenever the shortcut does not answer
+with a finite number. Any loop not understood is left alone.
 
 | Terms                             | What replaces adding them one by one        |
 | --------------------------------- | ------------------------------------------- |
@@ -41,20 +41,19 @@ not answer with a finite number. Any loop not understood is left alone.
 
 `smoothSum.ts`. Over m whole numbers in a row there are 16 places and weights
 that give the exact total of any polynomial up to degree 31. A term such as
-1/(i+x²) is not a polynomial, but how close it is to one is decided by where
-it breaks down in the complex plane, here at i = −x². The code finds those
-points from the formula, and uses a block only where they are far enough for
-the error to be below ordinary rounding. Near one, terms are added one by one.
-So this is a proven bound, not a guess from a few samples: a term whose
-breaks cannot be listed is refused, since a spike between the places would be
-missed.
+1/(i+x²) is not a polynomial, but how close it is to one is decided by where it
+breaks down in the complex plane, here at i = −x². The code finds those points
+from the formula, and uses a block only where they are far enough for the error
+to be below ordinary rounding. Near one, terms are added one by one. So this is
+a proven bound, not a guess from a few samples: a term whose breaks cannot be
+listed is refused, since a spike between the places would be missed.
 
-A smooth part times sin, cos or (−1)^i is summed by parts, which leaves only
-its two ends. Near a multiple of 2π, where the wave is slow, blocks are used.
+A smooth part times sin, cos or (−1)^i is summed by parts, which leaves only its
+two ends. Near a multiple of 2π, where the wave is slow, blocks are used.
 
-Covered: + − × ÷, powers with an exponent free of i, roots, logarithms, and
-sin, cos, tan, exp, sinh, cosh, tanh, arctan, arcsin and arccos where what is
-inside them settles, as in sin(x/i).
+Covered: + − × ÷, powers with an exponent free of i, roots, logarithms, and sin,
+cos, tan, exp, sinh, cosh, tanh, arctan, arcsin and arccos where what is inside
+them settles, as in sin(x/i).
 
 Also taken, by turning them into the above (`splitSum.ts`):
 
@@ -67,8 +66,8 @@ Also taken, by turning them into the above (`splitSum.ts`):
   written 1 + r so that nothing is lost when r is small.
 
 Where a term is a difference that nearly cancels, such as √(i²+x²) − i, the 16
-terms are worked out with 32 digits (`precise.ts`). Sums under 256 terms with
-no better way are left to Desmos.
+terms are worked out with 32 digits (`precise.ts`). Sums under 256 terms with no
+better way are left to Desmos.
 
 ### Infinity as the last value
 
@@ -77,18 +76,18 @@ with x, sliders and functions. Desmos refuses ∞ there; without the extension
 such a row shows its message. Blocks grow until what is left is provably below
 the last digit. Desmos's own loop is never run, as it would not end.
 
-A total is given only when the sum settles. Σ 1/n, Σ (−1)^n and Π (1 + 1/n)
-are undefined, and so is a sum no method takes, such as Σ sin(n²)/n.
+A total is given only when the sum settles. Σ 1/n, Σ (−1)^n and Π (1 + 1/n) are
+undefined, and so is a sum no method takes, such as Σ sin(n²)/n.
 
-Of 41 endless sums and products with a known answer, 34 have a value, all
-within 1.1·10^-15 of it, and 7 are rightly undefined. A single value takes 1
-to 13 ms the first time.
+Of 41 endless sums and products with a known answer, 34 have a value, all within
+1.1·10^-15 of it, and 7 are rightly undefined. A single value takes 1 to 13 ms
+the first time.
 
 ### Limits
 
-`f(x) = \lim_{h→0} …` defines a function, a limit may go to a letter
-(`h → x`), and it may use functions and sliders from other rows. A sum with no
-formula now shows its value instead of "Undecided".
+`f(x) = \lim_{h→0} …` defines a function, a limit may go to a letter (`h → x`),
+and it may use functions and sliders from other rows. A sum with no formula now
+shows its value instead of "Undecided".
 
 ## Measured
 
@@ -113,11 +112,11 @@ rounding error. For sin(ix)/i that is closer than Desmos's own loop, which
 rounds each angle.
 
 Three such sums of 100,000 terms on one graph, in Chrome: 10.4 s to appear
-without it and 0.62 s with it. Moving their slider gave no updates at all in
-2.5 s without it, and 8.4 a second with it.
+without it and 0.62 s with it. Moving their slider gave no updates at all in 2.5
+s without it, and 8.4 a second with it.
 
-One step of a slider, 10,000 terms unless it says otherwise, whole curve
-worked out in Node, in ms:
+One step of a slider, 10,000 terms unless it says otherwise, whole curve worked
+out in Node, in ms:
 
 | Sum or product                    | Without | With |
 | --------------------------------- | ------- | ---- |
@@ -132,29 +131,29 @@ worked out in Node, in ms:
 | 100 × 100, one sum inside another | 35      | 31   |
 
 Drawing y = Σ sin^i(x) cos^i(x), i = 1 to x, over 0…1000 in Desmos: over 5 s
-(stopped there) without it, 0.26 s with it, where y = x took 0.20 s in the
-same test.
+(stopped there) without it, 0.26 s with it, where y = x took 0.20 s in the same
+test.
 
 ## Lists
 
-A list of curves was worked out, sent to the page and drawn one curve at a
-time, with a fresh function compiled for each. Now:
+A list of curves was worked out, sent to the page and drawn one curve at a time,
+with a fresh function compiled for each. Now:
 
 1. The formula is compiled once, with the place in the list as an argument.
    Whatever depends only on the place is worked out once for each curve.
-2. A curve that is a straight line is recognised from its formula, so only
-   its two ends are worked out. The first two are still drawn by Desmos's own
-   code, and the rest are made directly only if ours match those exactly.
+2. A curve that is a straight line is recognised from its formula, so only its
+   two ends are worked out. The first two are still drawn by Desmos's own code,
+   and the rest are made directly only if ours match those exactly.
 3. The worker sends all the numbers as single blocks, not an object a curve.
-4. The page compiles a curve's function only if it is traced, and draws
-   opaque lines 64 to a stroke. See-through lines still go one at a time,
-   since they must darken where they cross.
-5. Building any curve point by point remembers where the last points lie on
-   the screen instead of working it out up to five times.
+4. The page compiles a curve's function only if it is traced, and draws opaque
+   lines 64 to a stroke. See-through lines still go one at a time, since they
+   must darken where they cross.
+5. Building any curve point by point remembers where the last points lie on the
+   screen instead of working it out up to five times.
 
 The limit is 1,000,000 numbers a list, up from 10,000. Past that Desmos's own
-message shows. A graph with a longer list shows that message to someone
-without the extension.
+message shows. A graph with a longer list shows that message to someone without
+the extension.
 
 A field of arrows drawn by Desmos itself, `(X+12tU/n, Y+12tV/n)`, moving its
 slider without stopping, in headless Chrome on an RTX 5080:
@@ -165,17 +164,17 @@ slider without stopping, in headless Chrome on an RTX 5080:
 | 10,000 | 1.0                     | 22 to 24                              |
 | 40,000 | not allowed             | 6.5 to 8.5, page still at 60 a second |
 
-Checked against untouched Desmos on 600 lists (60 formulas, five styles,
-degrees and radians): 588 are the same to the last digit, 12 differ in the
-16th digit, in sums that take a shortcut.
+Checked against untouched Desmos on 600 lists (60 formulas, five styles, degrees
+and radians): 588 are the same to the last digit, 12 differ in the 16th digit,
+in sums that take a shortcut.
 
 ## Functions that follow a slider
 
-Desmos writes a slider's value into the text of each function, so every step
-was new code that the browser ran in its slowest mode. `compileOnce.ts` takes
-the numbers out of the text and hands them over beside it, so one compiled
-function serves every step. Collecting a curve's points skips the square
-roots and the search for zeros and turns wherever the answer is clear.
+Desmos writes a slider's value into the text of each function, so every step was
+new code that the browser ran in its slowest mode. `compileOnce.ts` takes the
+numbers out of the text and hands them over beside it, so one compiled function
+serves every step. Collecting a curve's points skips the square roots and the
+search for zeros and turns wherever the answer is clear.
 
 Updates a second in Chrome while a slider moves:
 
@@ -184,8 +183,8 @@ Updates a second in Chrome while a slider moves:
 | 100 curves, sin(ax + 0…99)    | 7.2     | 12.8 |
 | one list of 300 sines with ax | 2.8     | 6.4  |
 
-220 graphs (37 formulas, three views) are the same as untouched Desmos's to
-the last digit.
+220 graphs (37 formulas, three views) are the same as untouched Desmos's to the
+last digit.
 
 In a worker, reading `self.anything` is slow. Hooks that run for every point
 must read `self.dsm_faster` once and keep it.
@@ -200,9 +199,9 @@ the zero line. The same method is used here (`implicitCurves.ts`), with:
   the side they share. Everything is kept in flat blocks of numbers. With only
   this, all 216 curves compared came out identical to Desmos to the last digit.
 - **Squares proven empty are not looked into** (`certainSign.ts`). The formula
-  is worked out for a whole square at once: x from 1 to 2 and y from 3 to 5
-  make x·y from 3 to 10. If all of that lies on one side of zero, no curve can
-  be there. 38,773 such claims were checked at 60 points each: none was wrong.
+  is worked out for a whole square at once: x from 1 to 2 and y from 3 to 5 make
+  x·y from 3 to 10. If all of that lies on one side of zero, no curve can be
+  there. 38,773 such claims were checked at 60 points each: none was wrong.
 - **Four times as many squares at rest.** Desmos stops at 16,384 squares and
   leaves dense curves broken. While a slider moves that limit stays; 0.3 s after
   the last change `index.ts` asks for the cut curves again with 65,536.
@@ -240,21 +239,22 @@ for `tan(xy) = a`.
 
 ![A dense curve, complete at rest](assets/faster-math-implicit.png)
 
-Not helped: 3D surfaces and logarithmic axes, which go to Desmos's own code.
-`tan(xy) = a` and others that jump still use up all their squares on the jumps.
+Not helped: logarithmic axes, which go to Desmos's own code. 3D surfaces have
+their own section below. `tan(xy) = a` and others that jump still use up all
+their squares on the jumps.
 
 ## Integrals
 
-`y = ∫₀ˣ f(t) dt`. For every x, Desmos starts again from 0, and gives up
-after cutting the way there into 32 pieces. Where f jumps, that leaves errors
-large enough for the curve to shake, and the drawing then looks for detail
-that is not there.
+`y = ∫₀ˣ f(t) dt`. For every x, Desmos starts again from 0, and gives up after
+cutting the way there into 32 pieces. Where f jumps, that leaves errors large
+enough for the curve to shake, and the drawing then looks for detail that is not
+there.
 
 `keptIntegral.ts` cuts the t line into fixed cells and keeps the area up to each
 edge. The value at x is the area up to the last edge before it, plus one short
-piece. Each piece has 15 points and a check on its own error; a piece that
-fails is halved, down to the width of a jump. Past a pole such as 1/t at 0 the
-value is undefined, as there is no area.
+piece. Each piece has 15 points and a check on its own error; a piece that fails
+is halved, down to the width of a jump. Past a pole such as 1/t at 0 the value
+is undefined, as there is no area.
 
 Milliseconds of work for one slider step, one curve, in Node:
 
@@ -279,15 +279,55 @@ Updates a second in Chrome while a moves (about 53 to 60 is the most here):
 | ∫ `sin(at)/t`                                | 47.6       | 53.2 |
 | ∫ `cos(at²)`, `sign(sin 3at)`, `abs(sin at)` | 4.2        | 59.6 |
 
-Against 22 integrals with a known formula, 20 are within 3·10⁻¹⁴. The other
-two, 1/√t and a like one, start where f is infinite and are Desmos's own, right
-to about 10⁻⁸. Desmos's largest errors in the same test: 1.3 for ∫₂ˣ cos(100t),
-0.36 for sign(sin 9t), 0.16 for mod(t, 1). A single value
-is worked out the same way: ∫ cos(100t) from 0 to 20 is 0.0093004, where Desmos
-shows −0.0220766. One across a pole, as 1/t from −1 to 1, is undefined here;
-Desmos shows 0.
+Against 22 integrals with a known formula, 20 are within 3·10⁻¹⁴. The other two,
+1/√t and a like one, start where f is infinite and are Desmos's own, right to
+about 10⁻⁸. Desmos's largest errors in the same test: 1.3 for ∫₂ˣ cos(100t),
+0.36 for sign(sin 9t), 0.16 for mod(t, 1). A single value is worked out the same
+way: ∫ cos(100t) from 0 to 20 is 0.0093004, where Desmos shows −0.0220766. One
+across a pole, as 1/t from −1 to 1, is undefined here; Desmos shows 0.
 
 ![Three integrals](assets/faster-math-integrals.png)
+
+## 3D surfaces
+
+The time goes into the worker that builds the triangles, not into the graphics
+card: 430 of 480 ms a step for a list of 20 waves.
+
+- `surfaceMesh.ts`, for z = f(x, y), r, ρ and points of u and v: Desmos's own
+  steps, with corners in flat blocks of numbers instead of small objects, and no
+  value worked out twice. Triangles across a jump or a sharp crease still go to
+  Desmos's code.
+- `implicitSurface.ts`, for equations and inequalities: blocks of cubes where
+  the formula is proven to keep its sign are skipped, as in 2D. Where the
+  surface crosses an edge is found by drawing a line through two values instead
+  of halving seven times.
+
+Steps answered a second in Chrome while a moves:
+
+| Surface                       | Plugin off | On   |
+| ----------------------------- | ---------- | ---- |
+| `z = sin(ax + y)`             | 94         | 122  |
+| Torus of u and v              | 93         | 134  |
+| `z` = a sum of 50 terms       | 5.8        | 11.5 |
+| `sin(ax) + sin y + sin z = 0` | 12.8       | 22.3 |
+| `x⁴ + y⁴ + z⁴ = 100 + a`      | 11.5       | 40.8 |
+| `x² + y² − z² < a sin x`      | 23.3       | 45.3 |
+| `z = sin(ax + [1...20]y)`     | 2.0        | 2.8  |
+
+The screen shows at most about 60 of these.
+
+Meshes against untouched Desmos, random formulas: about 4,600 surfaces of f(x,
+y), r, ρ, u and v are the same to the last digit, unless the formula holds a
+sum, whose last digit differs. Ordinary equations get the same triangles with
+corners nearer to the true surface. How far off the middle corner is, in cells
+of the grid: 0.0011 in Desmos and 0.0000005 here for
+`sin x + sin y + sin z = 0`, 0.0013 and 0.00017 for `x⁴ + y⁴ + z⁴ = 20`. The
+worst corner of a surface is often no better than before. Where a formula waves
+faster than the grid, the two can pick different crossings, and neither picture
+is right.
+
+![An equation in x, y and z](assets/faster-math-3d.png)
+![An inequality](assets/faster-math-3d-inequality.png)
 
 ## Tested with random formulas
 
@@ -295,8 +335,8 @@ Formulas put together at random (sums, products, integrals, conditions, lists,
 polar, implicit, one inside another) go through untouched Desmos and through
 this, and every value is compared. It found faults that had been committed:
 
-- **Wrong products.** Where the factor's exponent did not go up by exactly 1,
-  as in Π(1 + e^(−2i+1)) or Π(1 + 3^(−i)), the total could be far off. Any such
+- **Wrong products.** Where the factor's exponent did not go up by exactly 1, as
+  in Π(1 + e^(−2i+1)) or Π(1 + 3^(−i)), the total could be far off. Any such
   product before this fix should be looked at again.
 - Endless products that stopped at a factor of exactly 1, as with mod(i, 3).
 - Many endless sums that settle fast, with |cos i| or i^2.2 in them, were
@@ -307,10 +347,13 @@ the way, or loses digits.
 
 ## Not covered yet
 
-- Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over
-  12 or not whole.
+- Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over 12
+  or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
 - Integrals with ∞ as an end, with x inside the integrand (∫ sin(xt) dt), or
   with an end where the integrand is infinite, as 1/√t from 0: Desmos's own way.
-- 3D and huge numbers: nothing yet.
+- Huge numbers: nothing yet.
+- 3D surfaces that bend more than their grid can show, such as `sin(x + 20y)`:
+  90 values a corner go into looking for the bends, and that detail is real.
+  Surfaces full of jumps, such as `floor(ax)`, are no quicker.
 - With 100 or more separate curves, half the time is the page redrawing rows.

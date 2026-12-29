@@ -575,3 +575,89 @@ function $trace($f, $domain) {
   return {segments: $r.contours.strokeSegments, fillSegments: $r.contours.fillSegments, resolved: $r.quadTree.resolved}
 }
 ```
+
+## Build the mesh of a surface with flat blocks of numbers
+
+`surfaceMesh.ts` makes the same mesh as Desmos, to the last digit. It asks
+Desmos's own object about any triangle that is not plain, so it needs that
+object, and f itself without the pairs of numbers around it.
+
+*Description* `Build 3D surfaces with less work`
+
+*worker_only*
+
+*Find* => `mesh`
+
+```js
+function $build($surface) {
+  let {triangles: $triangles, normalDirHints: $hints} = $surface.triangulate(), {extraAttrCount: $extras} = $surface
+```
+
+*Replace* `mesh` with
+
+```js
+function $build($surface) {
+  let dsmMesh = self.dsm_faster?.surfaceMesh($surface);
+  if (dsmMesh) return dsmMesh;
+  let {triangles: $triangles, normalDirHints: $hints} = $surface.triangulate(), {extraAttrCount: $extras} = $surface
+```
+
+*Description* `Give f to 3D heights`
+
+*worker_only*
+
+*Find* => `heights`
+
+```js
+this._fn = $l => $r($l[0], $l[1]),
+this.paddedOutputDomain =
+```
+
+*Replace* `heights` with
+
+```js
+this.dsmRaw = $r,
+this._fn = $l => $r($l[0], $l[1]),
+this.paddedOutputDomain =
+```
+
+*Description* `Give f to 3D surfaces of u and v`
+
+*worker_only*
+
+*Find* => `points`
+
+```js
+this._fn = $l => $r($l[0], $l[1]),
+this.xmin =
+```
+
+*Replace* `points` with
+
+```js
+this.dsmRaw = $r,
+this._fn = $l => $r($l[0], $l[1]),
+this.xmin =
+```
+
+## Trace a surface given by an equation with less work
+
+*Description* `Build 3D implicit surfaces with less work`
+
+*worker_only*
+
+*Find* => `whole`
+
+```js
+fullLoopOverUnitCubes() {
+  this.positions = [],
+```
+
+*Replace* `whole` with
+
+```js
+fullLoopOverUnitCubes() {
+  let dsmMesh = self.dsm_faster?.implicitSurface(this);
+  if (dsmMesh) return dsmMesh;
+  this.positions = [],
+```

@@ -1,4 +1,4 @@
-import { clean, testWithPage } from "#tests";
+import { clean, testWithPage, testWithPageAndOpts } from "#tests";
 
 const LONG =
   "f(x)=\\sum_{i=1}^{x}\\left(\\sin\\left(x\\right)\\right)^{i}\\left(\\cos\\left(x\\right)\\right)^{i}";
@@ -249,3 +249,44 @@ testWithPage("Integrals up to x stay exact, jumps and all", async (driver) => {
   await driver.clean();
   return clean;
 });
+
+testWithPageAndOpts(
+  "3D surfaces lie where their formulas say",
+  { path: "/3d", timeout: 60000 },
+  async (driver) => {
+    const rows = [
+      "a=2",
+      "z=\\sin\\left(ax+y\\right)",
+      "\\left(\\cos\\left(u\\right)\\left(3+\\cos\\left(v\\right)\\right),\\sin\\left(u\\right)\\left(3+\\cos\\left(v\\right)\\right),\\sin\\left(v\\right)\\right)",
+      "x^{4}+y^{4}+z^{4}=128a",
+      "\\sin\\left(ax\\right)+\\sin\\left(y\\right)+\\sin\\left(z\\right)=0",
+      "r=2+\\sin\\left(az\\right)",
+    ];
+    await values(driver, rows);
+    const got = await driver.evaluate(() => {
+      const { graphSketches } = (window as any).Calc.controller.grapher3d;
+      const off: Record<string, (x: number, y: number, z: number) => number> = {
+        r1: (x, y, z) => z - Math.sin(2 * x + y),
+        r2: (x, y, z) => Math.hypot(Math.hypot(x, y) - 3, z) - 1,
+        r3: (x, y, z) => (x ** 4 + y ** 4 + z ** 4) ** 0.25 - 4,
+        r4: (x, y, z) => Math.sin(2 * x) + Math.sin(y) + Math.sin(z),
+        r5: (x, y, z) => Math.hypot(x, y) - 2 - Math.sin(2 * z),
+      };
+      return Object.entries(off).map(([id, f]) => {
+        const { positions: p, faces } = graphSketches[id].branches[0].meshData;
+        let most = 0;
+        for (let i = 0; i < p.length; i += 3)
+          most = Math.max(most, Math.abs(f(p[i], p[i + 1], p[i + 2])));
+        return { id, most, faces: faces.length / 3 };
+      });
+    });
+    // A cell is 0.2 wide.
+    for (const { most, faces } of got) {
+      expect(faces).toBeGreaterThan(5000);
+      expect(most).toBeLessThan(0.01);
+    }
+
+    await driver.clean();
+    return clean;
+  }
+);
