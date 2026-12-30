@@ -350,6 +350,14 @@ at 24 and at 240 hours nothing broke in 40 seconds. That is too short for the
 layers to settle: started a hair apart they still moved at 2 to 19 cm/s from
 zero and 7 to 28 from 240 hours, too wide a spread to tell the two apart.
 
+In 3D, water, oil and lava in a tank of 64 cells a side (867,000 particles),
+with a ball drawn through them for 8 of every 20 seconds, ran 2 hours: no broken
+particle, every one kept, cells 99% full in every quarter hour, and 4.0 to 4.4 ms
+a step from the first half hour, when it got the graphics card to itself, to
+the end. Its last two readings show a kick, up to 4.9 m/s. That is the test's
+own: the ball vanishes at once and the liquid falls into its place, and a tank
+half a minute old does the same at the same moment, to 3.9 to 5.3 m/s.
+
 ## Not built
 
 - Surface tension, and air trapped under water: drops and bubbles smaller than
