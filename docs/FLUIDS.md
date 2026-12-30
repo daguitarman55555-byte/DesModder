@@ -337,6 +337,17 @@ Sped up, the tunnel and the box ran a full 24 hours of flow with no broken
 cell, a solid moving through the tunnel included. That shows the numbers do not drift apart. It does not show a browser
 open for 24 hours.
 
+Several liquids at once are held to 2 hours of flow, sped up. Water, oil and
+mercury at rest ran 2.8 hours: no broken cell, every particle kept, the volume
+within 0.2% and the layers' heights within 0.2 mm once settled. Water, oil and
+honey with a disc pulled through them for half of every 20 seconds ran 3.8
+hours: no broken cell and every particle kept, but the measured volume slipped
+by about 2.5%, half of it in the first hour and slower after, and had not
+stopped. The particles crowd a little; none are lost. With the clock begun
+at 24 and at 240 hours nothing broke in 40 seconds. That is too short for the
+layers to settle: started a hair apart they still moved at 2 to 19 cm/s from
+zero and 7 to 28 from 240 hours, too wide a spread to tell the two apart.
+
 ## Not built
 
 - Surface tension, and air trapped under water: drops and bubbles smaller than
