@@ -188,6 +188,21 @@ export class FlipFluid {
     this.maxSpeed = Math.sqrt(max2);
   }
 
+  /**
+   * Which way a particle goes that lies on the very spot of another: inwards,
+   * since it is in the tank's corners that they come together. With nothing to
+   * push along they were left so, moved as one for good, and a tank stirred for
+   * hours had less and less in it.
+   */
+  parting(id) {
+    const { pos, fNumX, fNumY, h } = this;
+    const turn = 2.4 * (id % 1000);
+    return [
+      Math.abs(Math.cos(turn)) * (2 * pos[2 * id] < fNumX * h ? 1 : -1),
+      Math.abs(Math.sin(turn)) * (2 * pos[2 * id + 1] < fNumY * h ? 1 : -1),
+    ];
+  }
+
   pushParticlesApart(numIters, scale = 1) {
     const { pos, pInvSpacing, pNumX, pNumY, numCellParticles } = this;
     const { firstCellParticle, cellParticleIds } = this;
@@ -234,7 +249,13 @@ export class FlipFluid {
               let dx = pos[2 * id] - pos[2 * i];
               let dy = pos[2 * id + 1] - pos[2 * i + 1];
               const d2 = dx * dx + dy * dy;
-              if (d2 > minDist2 || d2 === 0) continue;
+              if (d2 > minDist2) continue;
+              if (d2 === 0) {
+                const [x, y] = this.parting(id);
+                pos[2 * id] += 0.5 * minDist * x;
+                pos[2 * id + 1] += 0.5 * minDist * y;
+                continue;
+              }
               const d = Math.sqrt(d2);
               const s = (0.5 * (minDist - d)) / d;
               dx *= s;

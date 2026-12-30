@@ -1014,6 +1014,11 @@ uniform sampler2D P0, binT;
 uniform ivec2 NB;
 uniform float cb, minDist;
 out vec4 o;
+// flip.js parting. Of two on one spot the table holds one, so one of them goes.
+vec2 parting(int id, vec2 p) {
+  float turn = 2.4 * float(id % 1000);
+  return abs(vec2(cos(turn), sin(turn))) * vec2(p.x * 2. < float(N.x) * h ? 1. : -1., p.y * 2. < float(N.y) * h ? 1. : -1.);
+}
 void main() {
   vec4 p = texelFetch(P0, ivec2(gl_FragCoord.xy), 0);
   int id = pid();
@@ -1028,7 +1033,8 @@ void main() {
       if (q.z == 0. || int(q.z) - 1 == id) continue;
       vec2 d = q.xy - p.xy;
       float d2 = dot(d, d);
-      if (d2 > minDist * minDist || d2 == 0.) continue;
+      if (d2 > minDist * minDist) continue;
+      if (d2 == 0.) { move += 0.5 * minDist * parting(id, p.xy); continue; }
       float dl = sqrt(d2);
       move -= d * (0.5 * (minDist - dl) / dl);
     }

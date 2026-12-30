@@ -340,10 +340,12 @@ open for 24 hours.
 Several liquids at once are held to 2 hours of flow, sped up. Water, oil and
 mercury at rest ran 2.8 hours: no broken cell, every particle kept, the volume
 within 0.2% and the layers' heights within 0.2 mm once settled. Water, oil and
-honey with a disc pulled through them for half of every 20 seconds ran 3.8
-hours: no broken cell and every particle kept, but the measured volume slipped
-by about 2.5%, half of it in the first hour and slower after, and had not
-stopped. The particles crowd a little; none are lost. With the clock begun
+honey with a disc pulled through them for half of every 20 seconds ran 2 hours:
+no broken cell, every particle kept, and the volume 0.1996 m^2 on average in
+the first quarter hour and in the last. Before `parting` it slipped by 2.5% in
+3.8 hours: two particles on the very same spot have no line to be pushed along,
+were left there, and went as one for good, 31 pairs of them after 6 minutes.
+With the clock begun
 at 24 and at 240 hours nothing broke in 40 seconds. That is too short for the
 layers to settle: started a hair apart they still moved at 2 to 19 cm/s from
 zero and 7 to 28 from 240 hours, too wide a spread to tell the two apart.
