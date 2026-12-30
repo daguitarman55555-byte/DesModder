@@ -1,5 +1,6 @@
-import { exactArea } from "./exactArea";
-import { findJump, inside, looked } from "./movingIntegral";
+import { exactArea, waveSlope } from "./exactArea";
+import { findJump, inside, looked, movingIntegral } from "./movingIntegral";
+import { RoughEnds } from "./roughEnds";
 
 /**
  * The graph of ∫ₐˣ f(t) dt.
@@ -352,6 +353,8 @@ const STARTS = 6;
  * nothing but t.
  */
 export function keepIntegral(f: Fn, quad: Quad): Kept {
+  let endless: Quad | undefined;
+  let ends: RoughEnds | undefined;
   const starts = new Map<number, [Side, Side]>();
   let latest: [Side, Side] | undefined;
   let latestFrom = NaN;
@@ -382,6 +385,12 @@ export function keepIntegral(f: Fn, quad: Quad): Kept {
   };
   return (lo, hi, fixed) => {
     if (Number.isFinite(lo) && Number.isFinite(hi)) {
+      if (lo !== hi && !(Number.isFinite(f(lo)) && Number.isFinite(f(hi)))) {
+        // An end at a pole: 1/√t has an area there, and 1/t has none.
+        ends ??= new RoughEnds();
+        const area = lo < hi ? ends.of(f, lo, hi) : -ends.of(f, hi, lo);
+        return Number.isNaN(area) ? quad(f, lo, hi) : area;
+      }
       let end = fixed;
       if (end === 2) {
         // In a list such as ∫ from [1...300] to 9, it is the 9 that stays.
@@ -391,6 +400,9 @@ export function keepIntegral(f: Fn, quad: Quad): Kept {
       const split = fixed === 2 ? SPLIT_ONCE : SPLIT;
       const out = end === 0 ? kept(lo, hi, split) : kept(hi, lo, split);
       if (out !== undefined) return end === 0 ? out : -out;
+    } else {
+      endless ??= movingIntegral(quad);
+      return endless(f, lo, hi);
     }
     return quad(f, lo, hi);
   };
@@ -491,6 +503,15 @@ export function keepIntegrals(source: string) {
         outside = `const _A=self.dsm_faster.exactAreas(BuiltIn);\n${outside}`;
       text = `${text.slice(0, at)}_A${k}(${[f, ...bounds, ...given].join(",")})${text.slice(end + 1)}`;
       continue;
+    }
+    if (bounds.some((b) => b.includes("Infinity"))) {
+      const slope = waveSlope(text.slice(open + 1, close), name);
+      if (slope !== undefined) {
+        const m = `_M${count++}`;
+        outside += `const ${m}=self.dsm_faster.movingIntegral(BuiltIn.quad);\n`;
+        text = `${text.slice(0, at)}${m}(${[f, ...bounds, slope].join(",")})${text.slice(end + 1)}`;
+        continue;
+      }
     }
     const fixed = bounds.map((b) => isSettled(b, []));
     // Nothing to keep where f changes too, or both ends. Nor in a list of

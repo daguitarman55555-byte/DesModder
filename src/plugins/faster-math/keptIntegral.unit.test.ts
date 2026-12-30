@@ -77,6 +77,12 @@ describe("integrals up to x", () => {
     const T = integral(Math.tan, 0);
     expect(T(-1.5)).toBeCloseTo(-log(cos(1.5)), 12);
     expect(T(-1.6)).toBeNaN();
+    const P = integral((t) => 1 / (t * Math.SQRT2), 0.3);
+    // Desmos is asked, and knows that this one has no area.
+    P(0);
+    expect(asked).toBe(1);
+    const S = integral((t) => 1 / Math.sqrt(t), 0);
+    expect(S(4)).toBeCloseTo(4, 13);
   });
 
   test("the order in which it is asked makes no difference", () => {

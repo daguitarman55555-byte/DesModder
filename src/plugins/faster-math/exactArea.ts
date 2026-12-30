@@ -13,7 +13,8 @@ import {
 
 /**
  * Integrals with a formula: sums of sin(αt + β), cos and e^…, each times a
- * number or a straight line, and polynomials up to t³. Everything but t may
+ * number or a straight line, polynomials up to t³, and any one power of a
+ * line, such as √t, t^x or 1/t. Everything but t may
  * change from one call to the next, as x does in ∫ sin(xt) dt.
  *
  * The formulas are written around the middle of the way. The usual one,
@@ -28,11 +29,16 @@ interface Line {
 interface Wave extends Line {
   f: "sin" | "cos" | "exp";
 }
-/** k · the lines · the wave */
+/** A line to a power that does not change with t. */
+interface Root extends Line {
+  power: Node;
+}
+/** k · the lines · the wave, or k · the root */
 interface Term {
   k: Node;
   lines: Line[];
   waves: Wave[];
+  roots?: Root[];
 }
 
 const MOST_TERMS = 8;
@@ -44,6 +50,8 @@ function terms(n: Node, t: string): Term[] | undefined {
   const line = linear(n, t);
   if (line) return [{ k: num(1), lines: [line], waves: [] }];
   if (n.t === "call") {
+    if (n.f === "BuiltIn.sqrt" || n.f === "Math.sqrt")
+      return root(n.args[0], num(0.5), t);
     if (n.f === "Math.pow" || n.f === "BuiltIn.pow")
       return raised(n.args[0], n.args[1], t);
     const f = WAVES[n.f];
@@ -55,7 +63,7 @@ function terms(n: Node, t: string): Term[] | undefined {
   const a = terms(n.a, t);
   if (!a) return undefined;
   if (n.op === "/") {
-    if (mentions(n.b, t)) return undefined;
+    if (mentions(n.b, t)) return over(a, n.b, t);
     return a.map((p) => ({ ...p, k: bin("/", p.k, n.b) }));
   }
   const b = terms(n.b, t);
@@ -70,6 +78,27 @@ const WAVES: Record<string, Wave["f"] | undefined> = {
   "BuiltIn.exp": "exp",
 };
 
+function root(base: Node, power: Node, t: string): Term[] | undefined {
+  const l = linear(base, t);
+  return l && [{ k: num(1), lines: [], waves: [], roots: [{ ...l, power }] }];
+}
+
+/** a/b, where a is a number and b is a line to some power. */
+function over(a: Term[], b: Node, t: string): Term[] | undefined {
+  const bare = (p: Term) => !p.lines.length && !p.waves.length && !p.roots;
+  if (!a.every(bare)) return undefined;
+  let below: Term[] | undefined;
+  if (linear(b, t)) below = root(b, num(1), t);
+  else if (b.t === "call" && b.f.endsWith(".sqrt")) below = terms(b, t);
+  else if (b.t === "bin" && b.op === "**") below = root(b.a, b.b, t);
+  else if (b.t === "call" && b.f.endsWith(".pow"))
+    below = root(b.args[0], b.args[1], t);
+  const [r] = below?.[0].roots ?? [];
+  if (!r || mentions(r.power, t)) return undefined;
+  const roots = [{ ...r, power: neg(r.power) }];
+  return a.map((p) => ({ ...p, roots }));
+}
+
 function times(a: Term[], b: Term[]): Term[] | undefined {
   if (a.length * b.length > MOST_TERMS) return undefined;
   return a.flatMap((p) =>
@@ -77,6 +106,10 @@ function times(a: Term[], b: Term[]): Term[] | undefined {
       k: bin("*", p.k, q.k),
       lines: [...p.lines, ...q.lines],
       waves: [...p.waves, ...q.waves],
+      roots:
+        (p.roots ?? q.roots)
+          ? [...(p.roots ?? []), ...(q.roots ?? [])]
+          : undefined,
     }))
   );
 }
@@ -93,7 +126,8 @@ function raised(base: Node, power: Node, t: string): Term[] | undefined {
     };
     return [{ k: num(1), lines: [], waves: [wave] }];
   }
-  if (power.t !== "num" || (power.v !== 2 && power.v !== 3)) return undefined;
+  if (power.t !== "num" || (power.v !== 2 && power.v !== 3))
+    return mentions(power, t) ? undefined : root(base, power, t);
   const one = terms(base, t);
   const two = one && times(one, one);
   return power.v === 2 ? two : two && times(two, one);
@@ -130,9 +164,15 @@ export function exactArea(text: string, t: string) {
   };
   const line = (l: Line) => `${give(l.slope)},${give(l.offset)}`;
   const sum: string[] = [];
-  for (const { k, lines, waves } of all) {
+  for (const { k, lines, waves, roots = [] } of all) {
     if (waves.length > 1 || lines.length > (waves.length ? 1 : 3))
       return undefined;
+    if (roots.length > 0) {
+      if (roots.length > 1 || lines.length + waves.length > 0) return undefined;
+      const [r] = roots;
+      sum.push(`${give(k)}*A.root(c,h,${line(r)},${give(r.power)})`);
+      continue;
+    }
     let area: string;
     if (waves.length > 0) {
       const wave = `c,h,${line(waves[0])}`;
@@ -141,6 +181,33 @@ export function exactArea(text: string, t: string) {
     sum.push(`${give(k)}*${area.replace("h,)", "h)")}`);
   }
   return { sum: sum.join("+"), given };
+}
+
+/**
+ * The slope of the one wave in the body of f(t), as cos(xt) has x, or
+ * undefined if there is none, or if there are more.
+ */
+export function waveSlope(text: string, t: string) {
+  const n = body(namePlaces(text));
+  const slopes = new Set<string>();
+  let odd = false;
+  const visit = (n: Node) => {
+    if (n.t === "neg") visit(n.a);
+    else if (n.t === "bin") {
+      visit(n.a);
+      visit(n.b);
+    } else if (n.t === "call") {
+      n.args.forEach(visit);
+      const f = WAVES[n.f];
+      if (!f || f === "exp" || !mentions(n, t)) return;
+      const l = linear(n.args[0], t);
+      if (l) slopes.add(print(l.slope));
+      else odd = true;
+    }
+  };
+  if (n) visit(n);
+  if (odd || slopes.size !== 1) return undefined;
+  return unnamePlaces([...slopes][0].replace(/\$(?=[A-Za-z])/g, ""));
 }
 
 /** ∫ s·sin(αs) ds from −h to h is 2h² times this, of u = αh. */
@@ -194,6 +261,21 @@ export function exactAreas(builtIn: {
       if (p === 0) return all;
       const turn = ((v - 1) * high + (v + 1) * low) / (v * u);
       return all + p * h * h * turn;
+    },
+    /**
+     * (a·t + b)^p, or NaN where the formula loses digits, or f is not
+     * defined all the way.
+     */
+    root(c: number, h: number, a: number, b: number, p: number) {
+      const from = a * (c - h) + b;
+      const to = a * (c + h) + b;
+      if (p === -1)
+        return from * to > 0 ? Math.log1p((to - from) / from) / a : NaN;
+      if (!(from >= 0 && to >= 0) || !(p > -1 || from * to > 0)) return NaN;
+      const [first, last] = [from ** (p + 1), to ** (p + 1)];
+      const all = last - first;
+      const kept = Math.abs(all) >= 0.5 * Math.max(first, last);
+      return kept ? all / ((p + 1) * a) : NaN;
     },
     /** One to three lines, or none. */
     power(c: number, h: number, ...l: number[]) {

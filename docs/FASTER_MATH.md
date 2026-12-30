@@ -352,6 +352,27 @@ two thousand million. Desmos's error there is five times larger.
 
 ![Bessel functions as integrals](assets/faster-math-moving-integrals.png)
 
+**To infinity, and from a pole.** Desmos folds ∞ to 1 and halves from there, but
+for a wave there is always another one to come.
+
+- `endlessWave.ts`: the half waves of `cos(xt)/(1 + t²)` have areas whose signs
+  turn, and such a sum is known to 15 digits from 22 of them. It is worked out
+  with 18 as well, and used only if the two agree and the wave dies out.
+- `roughEnds.ts`: next to an end like that of √t or t^(−0.7), places are taken
+  ever closer to it, down to 10⁻³⁰⁵ of the way.
+- `exactArea.ts` also has the formula for one power of a line: √t, t^x, 1/t.
+
+| Graph                         | Desmos, ms a step | Now | Desmos off by | Now     |
+| ----------------------------- | ----------------- | --- | ------------- | ------- |
+| ∫₀^∞ `cos(xt)/(1 + at²)`      | 11,400            | 37  | up to 9·10⁻³  | 4·10⁻¹⁶ |
+| ∫₀^∞ `e^(−t) sin(axt)`        | 710               | 41  | 5·10⁻⁸        | 2·10⁻¹⁶ |
+| ∫₀^∞ `t^(x−1) e^(−at)`, x < 1 | 49                | 33  | 2·10⁻²        | 2·10⁻¹⁵ |
+| ∫₀¹ `t^(a + x²)`              | 11.2              | 0.4 | –             | formula |
+
+`∫₀^∞ sin(xt)/t dt` was undefined and is ±π/2.
+
+![The gamma function, a wave to infinity, and sin(xt)/t](assets/faster-math-endless-integrals.png)
+
 ![Lists, a polar curve and a list of integrals](assets/faster-math-curves.png)
 
 ## 3D surfaces
@@ -466,16 +487,19 @@ the way, or loses digits.
 - Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over 12
   or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
-- Integrals with ∞ as an end, or with an end where the integrand is infinite, as 1/√t from 0: Desmos's own way.
+- An integral to ∞ of two waves at once, as sin(t)cos(xt)/t², or of sin(t²):
+  halved until it is right, or left to Desmos. `∫ e^(−at² + xt) dt` from −∞ to ∞
+  gained little (190 to 147 ms a step), but is right to 15 digits, not 9.
 - Huge numbers: nothing yet.
 - 3D surfaces that bend more than their grid can show, such as `sin(x + 20y)`:
   90 values a corner go into looking for the bends, and that detail is real.
   It is about a fifth quicker than at first (35 to 29 ms a step), no more.
   Surfaces full of jumps, such as `floor(ax)`, gained a tenth.
 - With 100 or more separate curves, half the time is the page redrawing rows.
-- An integral that ends where f is not smooth, as `∫₀¹ t^(x² + a) dt`, is
-  Desmos's own work, and finding that out makes it up to 50% slower (11.2 to
-  16.3 ms a step). With hundreds of jumps in each of 100 integrals it is about 43
+- Steps that cancel for a moment, as in `floor(xt) − floor(t/0.3)`: a stretch
+  too thin for any of the points to fall in is missed. Of 18,000 integrals of
+  two such floors, 10% were off here, by up to about 0.1, and 31% in Desmos.
+- With hundreds of jumps in each of 100 integrals a step takes about 43 ms
   against 6, but Desmos's values are wrong from the sixth digit.
 - A sum with mod(i, x) and a power in it, drawn against x, can be about 17%
   slower than in Desmos (1.24 s and 1.46 s a step for 5,000 terms).

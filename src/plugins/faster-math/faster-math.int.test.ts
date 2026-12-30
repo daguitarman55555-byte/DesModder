@@ -379,3 +379,25 @@ testWithPage("Integrals with x inside are exact, lists too", async (driver) => {
   await driver.clean();
   return clean;
 });
+
+testWithPage(
+  "Integrals to infinity and from a pole are exact",
+  async (driver) => {
+    const got = await values(driver, [
+      "f(x)=\\int_{0}^{\\infty}\\frac{\\cos\\left(xt\\right)}{1+t^{2}}dt",
+      "f(3)",
+      "g(x)=\\int_{0}^{\\infty}t^{x-1}e^{-t}dt",
+      "g(0.5)",
+      "h(x)=\\int_{0}^{1}t^{x}dt",
+      "h(-0.7)",
+      "\\int_{-\\infty}^{\\infty}\\frac{\\cos\\left(2t\\right)}{1+t^{2}}dt",
+    ]);
+    expect(got[1]).toBeCloseTo((Math.PI / 2) * Math.exp(-3), 13);
+    expect(got[3]).toBeCloseTo(Math.sqrt(Math.PI), 13);
+    expect(got[5]).toBeCloseTo(1 / 0.3, 13);
+    expect(got[6]).toBeCloseTo(Math.PI * Math.exp(-2), 13);
+
+    await driver.clean();
+    return clean;
+  }
+);

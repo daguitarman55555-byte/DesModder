@@ -1,3 +1,6 @@
+import { endlessWave } from "./endlessWave";
+import { RoughEnds } from "./roughEnds";
+
 /**
  * Integrals whose f holds x itself, such as ∫₀²⁰ sin(xt) dt. No area can be
  * kept from one x to the next, and Desmos starts from nothing each time: it
@@ -116,6 +119,9 @@ export class MovingIntegral {
   private left = 128;
   /** Calls until the cost of the two ways is next compared. */
   private compare = 2;
+  /** Tried where parts do not help, and first while it works. */
+  private readonly ends = new RoughEnds();
+  private rough = false;
   /** The same for joining parts. */
   private apart = 0;
   private wait = 8;
@@ -132,16 +138,22 @@ export class MovingIntegral {
       return this.quad(f, lo, hi);
     }
     // A function that calls itself comes back here before it is done.
-    if (this.busy || !(Math.abs(hi - lo) < Infinity) || lo === hi)
-      return this.quad(f, lo, hi);
+    if (this.busy || !(lo < hi)) return this.quad(f, lo, hi);
+    const [g, from, to] = hi - lo < Infinity ? [f, lo, hi] : endless(f, lo, hi);
     this.busy = true;
     let good = false;
+    let rough = NaN;
     try {
-      this.f = f;
-      good = this.all(lo, hi);
+      this.f = g;
+      if (this.rough) rough = this.ends.of(g, from, to);
+      good = Number.isNaN(rough) && this.all(from, to);
+      if (!good && !this.rough && !this.jumped)
+        rough = this.ends.of(g, from, to);
     } finally {
       this.busy = false;
     }
+    this.rough = !Number.isNaN(rough);
+    if (this.rough) return rough;
     if (!good) {
       this.leaveIt();
       return this.quad(f, lo, hi);
@@ -149,7 +161,7 @@ export class MovingIntegral {
     const total = this.high + this.low;
     if (--this.compare <= 0) {
       this.compare = 128;
-      if (this.isDearer(total)) this.leaveIt();
+      if (this.isDearer(f, lo, hi, total)) this.leaveIt();
     }
     // Nothing but rounding is left, as in ∫ sin over a full turn.
     return Math.abs(total) <= 2 ** -50 * this.scale ? 0 : total;
@@ -161,8 +173,8 @@ export class MovingIntegral {
   }
 
   /** Does Desmos find the same with fewer values of f, as next to √t at 0? */
-  private isDearer(total: number) {
-    const { f, lo, hi, used } = this;
+  private isDearer(f: Fn, lo: number, hi: number, total: number) {
+    const { used } = this;
     if (used < 150 || this.jumped) return false;
     let count = 0;
     const other = this.quad((t) => (++count > 0 ? f(t) : 0), lo, hi);
@@ -367,8 +379,73 @@ export class MovingIntegral {
   }
 }
 
-/** One for each integral in the text of a compiled function. */
+/**
+ * f far out, where a part of it may be past the largest number while another
+ * is 0, as in t^50·e^(−t). If f was 0 before that, it is 0.
+ */
+function farOut(f: Fn, t: number) {
+  let v = f(t);
+  if (!Number.isNaN(v) || !(Math.abs(t) > 1000)) return v;
+  if (Math.abs(t) === Infinity) return v;
+  for (let s = t / 2; Math.abs(s) > 100; s /= 2) {
+    v = f(s);
+    if (!Number.isNaN(v)) return v === 0 ? 0 : NaN;
+  }
+  return NaN;
+}
+
+/** ∫ f with an end at ∞ or −∞, as one of u from 0 or −1 to 1. */
+function endless(f: Fn, lo: number, hi: number): [Fn, number, number] {
+  if (lo === -Infinity && hi === Infinity)
+    return [
+      (u) => {
+        const s = 1 / ((1 + u) * (1 - u));
+        return farOut(f, u * s) * (1 + u * u) * s * s;
+      },
+      -1,
+      1,
+    ];
+  const [from, way] = hi === Infinity ? [lo, 1] : [hi, -1];
+  return [
+    (u) => {
+      const s = 1 / (1 - u);
+      return farOut(f, from + way * u * s) * s * s;
+    },
+    0,
+    1,
+  ];
+}
+
+/**
+ * One for each integral in the text of a compiled function. With an end at
+ * infinity, `slope` is that of the wave in f, if it holds one.
+ */
 export function movingIntegral(quad: Quad) {
   const m = new MovingIntegral(quad);
-  return (f: Fn, lo: number, hi: number) => m.of(f, lo, hi);
+  let up: [Quad, Quad] | undefined;
+  let down: [Quad, Quad] | undefined;
+  const part = (): Quad => {
+    const m = new MovingIntegral(quad);
+    return (f, lo, hi) => m.of(f, lo, hi);
+  };
+  const wave = (f: Fn, lo: number, hi: number, slope: number) => {
+    const mid = lo > -Infinity ? lo : hi < Infinity ? hi : 0;
+    let sum = 0;
+    if (hi === Infinity)
+      sum += endlessWave(f, mid, slope, (up ??= [part(), part()]));
+    if (lo === -Infinity) {
+      const back = (t: number) => f(-t);
+      sum += endlessWave(back, -mid, slope, (down ??= [part(), part()]));
+    }
+    return sum;
+  };
+  const of = (f: Fn, lo: number, hi: number, slope?: number) => {
+    if (slope && hi - lo === Infinity) {
+      const sum = wave(f, lo, hi, slope);
+      if (!Number.isNaN(sum)) return sum;
+    }
+    return m.of(f, lo, hi);
+  };
+  return (f: Fn, lo: number, hi: number, slope?: number): number =>
+    lo > hi ? -of(f, hi, lo, slope) : of(f, lo, hi, slope);
 }
