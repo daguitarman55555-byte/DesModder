@@ -357,3 +357,25 @@ testWithPage(
     return clean;
   }
 );
+
+testWithPage("Integrals with x inside are exact, lists too", async (driver) => {
+  const got = await values(driver, [
+    "f(x)=\\int_{0}^{20}\\sin\\left(xt\\right)dt",
+    "f(3)",
+    "g(x)=\\int_{0}^{\\pi}\\cos\\left(3t-x\\sin\\left(t\\right)\\right)dt",
+    "g(2)",
+    "h(x)=\\int_{0}^{3}\\operatorname{floor}\\left(xt\\right)dt",
+    "h(6.7)",
+    "\\operatorname{total}\\left(\\int_{0}^{1}\\cos\\left(\\left[1...300\\right]t\\right)dt\\right)",
+  ]);
+  expect(got[1]).toBeCloseTo((1 - Math.cos(60)) / 3, 14);
+  // π J₃(2)
+  expect(got[3]).toBeCloseTo(Math.PI * 0.12894324947440206, 13);
+  expect(got[5]).toBeCloseTo((190 + 0.1 * 20) / 6.7, 12);
+  let total = 0;
+  for (let k = 1; k <= 300; k++) total += Math.sin(k) / k;
+  expect(got[6]).toBeCloseTo(total, 12);
+
+  await driver.clean();
+  return clean;
+});

@@ -145,7 +145,7 @@ describe("the text of a compiled function", () => {
   test("a function that serves each curve of a list keeps areas for each", () => {
     const { outside, source } = keepIntegrals(
       `return BuiltIn.quad(function(_8) {
-return (BuiltIn.sin((((_C[0])[dsm_h0-1])*_8)));
+return ((BuiltIn.sin((((_C[0])[dsm_h0-1])*_8)))**1);
 },(0),x);`
     );
     expect(source).toBe("return _Q0((0),x,0,dsm_h0);");
@@ -177,20 +177,30 @@ return (BuiltIn.sin((((_C[0])[dsm_h0-1])*_8)));
     `var fn = (function(x){"use strict"; return BuiltIn.quad(function(_8) {\nreturn ${f};\n},${bounds});});`;
   test("an integral from a number is kept", () => {
     const { outside, source } = keepIntegrals(
-      body("(BuiltIn.sin((_L0*_8)))", "(0),x").replace("_L0", "_C[0]")
+      body("(BuiltIn.tan((_L0*_8)))", "(0),x").replace("_L0", "_C[0]")
     );
     expect(outside).toContain("sharedIntegral(function(_8)");
     expect(source).toContain("_Q0((0),x,0)");
   });
   test("so is one between two numbers", () => {
-    expect(keepIntegrals(body("(_8)", "(0),(3)")).source).toContain("_Q0(");
+    const { source } = keepIntegrals(body("(BuiltIn.tan(_8))", "(0),(3)"));
+    expect(source).toContain("_Q0(");
   });
   test.each([
-    ["f holds x", "(_8*x)", "(0),x"],
-    ["both ends move", "(_8)", "x,((x)**2)"],
-    ["f is random", "(BuiltIn.random(_8))", "(0),x"],
-  ])("left alone: %s", (_, f, bounds) => {
-    const source = body(f, bounds);
-    expect(keepIntegrals(source)).toEqual({ outside: "", source });
+    ["f holds x", "(BuiltIn.tan((_8*x)))", "(0),x"],
+    ["both ends move", "(BuiltIn.tan(_8))", "x,((x)**2)"],
+  ])("only its parts are kept where %s", (_, f, bounds) => {
+    expect(keepIntegrals(body(f, bounds)).source).toContain(`_M0(function`);
   });
+  test("none is needed where there is a formula", () => {
+    const { source } = keepIntegrals(body("(BuiltIn.sin((x*_8)))", "(0),x"));
+    expect(source).toMatch(/_A0\(function[^]*,\(0\),x,x\)/);
+  });
+  test.each([["f is random", "(BuiltIn.random(_8))", "(0),x"]])(
+    "left alone: %s",
+    (_, f, bounds) => {
+      const source = body(f, bounds);
+      expect(keepIntegrals(source)).toEqual({ outside: "", source });
+    }
+  );
 });

@@ -7,6 +7,8 @@ import type { Compiled } from "./desmosChunk";
 import { packGraphs, unpackGraphs } from "./packBranches";
 import { type Domain, implicitCurve, startChange } from "./implicitCurves";
 import { sharedIntegral } from "./keptIntegral";
+import { exactAreas } from "./exactArea";
+import { movingIntegral } from "./movingIntegral";
 import { parametricRun } from "./parametricRun";
 import { zeroBetween } from "./zeroBetween";
 import { surfaceMesh } from "./surfaceMesh";
@@ -54,6 +56,8 @@ export const faster = {
   parametricRun,
   startChange,
   sharedIntegral,
+  movingIntegral,
+  exactAreas,
   surfaceMesh,
   implicitSurface: (s: Parameters<typeof implicitSurface>[0]) =>
     implicitSurface(s, certainSignOf<CertainSign3>(s.f)),

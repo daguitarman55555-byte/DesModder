@@ -95,6 +95,15 @@ function _if(c,a,b){return c?a:b}
 `;
 const isPureCall = (s: string) => /^(BuiltIn|Math)\.[A-Za-z_]\w*$/.test(s);
 
+/**
+ * A curve's own place in a list, as Desmos's list functions write it, is one
+ * number for the whole call. The parser takes it for a name.
+ */
+export const namePlaces = (src: string) =>
+  src.replace(/\(_C\[(\d+)\]\)\[(dsm_\w+)-1\]/g, "at_$1_$2");
+export const unnamePlaces = (src: string) =>
+  src.replace(/(?<![\w$])at_(\d+)_(dsm_\w+)/g, "(_C[$1])[$2-1]");
+
 class Refused extends Error {}
 
 /**

@@ -15,6 +15,7 @@ import {
   call,
   id,
   mentions,
+  namePlaces,
   names,
   neg,
   num,
@@ -23,6 +24,7 @@ import {
   print,
   replaceParts,
   size,
+  unnamePlaces,
 } from "./ast";
 import { emitPiece, emitProduct, HELPERS } from "./emitSum";
 import { addends, hasShortcut, isFixed, sortFactors } from "./pieces";
@@ -53,6 +55,13 @@ interface Loop {
 }
 
 export function optimizeLoops(source: string): Optimized {
+  const named = namePlaces(source);
+  if (named === source) return optimize(source);
+  const { outside, source: text } = optimize(named);
+  return { outside: unnamePlaces(outside), source: unnamePlaces(text) };
+}
+
+function optimize(source: string): Optimized {
   if (!source.includes("for(")) return { outside: "", source };
   const lines = source.split("\n");
   let outside = "";

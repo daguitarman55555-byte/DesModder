@@ -1,3 +1,6 @@
+import { exactArea } from "./exactArea";
+import { findJump, inside, looked } from "./movingIntegral";
+
 /**
  * The graph of ∫ₐˣ f(t) dt.
  *
@@ -10,6 +13,7 @@
  * as many smooth stretches as it needs, and the total up to the start of each
  * stretch is kept. Any x then needs one stretch, and only its last part.
  */
+
 type Fn = (t: number) => number;
 type Quad = (f: Fn, lo: number, hi: number) => number;
 
@@ -52,14 +56,6 @@ const FURTHEST = 2 ** 40;
 const CELL_MOST = 300_000;
 const MOST = 4_000_000;
 const DEEPEST = 64;
-/** Where f is looked at in place of the end itself, where it may jump. */
-const INSIDE = 2 ** -44;
-
-/** The place just inside a…b next to a, past where rounding gives a itself. */
-function inside(a: number, b: number) {
-  const p = a + (b - a) * INSIDE;
-  return p === a ? a + Math.sign(b - a) * Math.abs(a) * 1.5 * 2 ** -53 : p;
-}
 
 /** A cell: where its stretches start, and the total up to there. */
 interface Cell {
@@ -259,27 +255,15 @@ class Side {
     const c = a + (b - a) / 2;
     const h = (b - a) / 2;
     const place = (i: number) => c + h * (i < 7 ? -NODES[i] : NODES[14 - i]);
-    let lo = at < 0 ? inside(a, b) : place(at);
-    let hi = at === 14 ? inside(b, a) : place(at + 1);
-    let atLo = at < 0 ? this.atA : v[at];
-    let atHi = at === 14 ? this.atB : v[at + 1];
-    for (let k = 0; k < 70; k++) {
-      const m = lo + (hi - lo) / 2;
-      if (m === lo || m === hi) break;
-      const y = f(m);
-      this.cellUsed++;
-      if (Math.abs(y - atLo) <= Math.abs(atHi - y)) {
-        lo = m;
-        atLo = y;
-      } else {
-        hi = m;
-        atHi = y;
-      }
-      // A smooth f, or a bend, comes together at once.
-      if (!(Math.abs(atHi - atLo) > 0.3 * gap)) {
-        if (k > 5) this.noJumps++;
-        return NaN;
-      }
+    const lo = at < 0 ? inside(a, b) : place(at);
+    const high = at === 14 ? inside(b, a) : place(at + 1);
+    const atLo = at < 0 ? this.atA : v[at];
+    const atHigh = at === 14 ? this.atB : v[at + 1];
+    const hi = findJump(f, lo, atLo, high, atHigh);
+    this.cellUsed += looked;
+    if (Number.isNaN(hi)) {
+      if (looked > 6) this.noJumps++;
+      return NaN;
     }
     this.noJumps = 0;
     return hi === a || hi === b ? NaN : hi;
@@ -352,7 +336,7 @@ class Side {
     // One huge value, next to a pole, must not make up for all the others.
     this.usual = (size - largest) * w;
     // Neither a missing nor an infinite value gets past a comparison.
-    this.off = Math.max(Math.abs(k - g), 1e-4 * jump) * w;
+    this.off = Math.max(Math.abs(k - g), 4e-3 * jump) * w;
     this.undefinedAt = missing;
   }
 }
@@ -461,7 +445,7 @@ function isSettled(s: string, own: string[]) {
   // Names after a dot are functions of Math and BuiltIn.
   for (const [name] of s.matchAll(/(?<![\w.$])[A-Za-z_$][\w$]*/g)) {
     if (known.has(name)) continue;
-    if (!SETTLED.has(name) && !/^(_Q\d+|dsm_\w+)$/.test(name)) return false;
+    if (!SETTLED.has(name) && !/^(_[QMA]\d+|dsm_\w+)$/.test(name)) return false;
   }
   return !s.includes("random");
 }
@@ -496,9 +480,31 @@ export function keepIntegrals(source: string) {
     if (close < 0 || end < 0 || text[close + 1] !== ",") continue;
     const f = text.slice(at + "BuiltIn.quad(".length, close + 1);
     const bounds = splitAtComma(text.slice(close + 2, end));
-    if (!bounds || !isSettled(f, [name])) continue;
+    if (!bounds || f.includes("random")) continue;
+    const exact = exactArea(text.slice(open + 1, close), name);
+    if (exact) {
+      const k = count++;
+      const { sum, given } = exact;
+      const more = given.map((_, i) => `,g${i + 1}`).join("");
+      outside += `const _M${k}=self.dsm_faster.movingIntegral(BuiltIn.quad),_A${k}=function(f,a,b${more}){const h=(b-a)/2,c=a+h,A=_A,v=${sum};return v-v===0?v:_M${k}(f,a,b);};\n`;
+      if (!outside.includes("const _A="))
+        outside = `const _A=self.dsm_faster.exactAreas(BuiltIn);\n${outside}`;
+      text = `${text.slice(0, at)}_A${k}(${[f, ...bounds, ...given].join(",")})${text.slice(end + 1)}`;
+      continue;
+    }
     const fixed = bounds.map((b) => isSettled(b, []));
-    if (!fixed[0] && !fixed[1]) continue;
+    // Nothing to keep where f changes too, or both ends. Nor in a list of
+    // single values, with an f for each.
+    if (
+      !isSettled(f, [name]) ||
+      (!fixed[0] && !fixed[1]) ||
+      (fixed[0] && fixed[1] && /\bdsm_/.test(f))
+    ) {
+      const m = `_M${count++}`;
+      outside += `const ${m}=self.dsm_faster.movingIntegral(BuiltIn.quad);\n`;
+      text = `${text.slice(0, at)}${m}(${text.slice(at + "BuiltIn.quad(".length)}`;
+      continue;
+    }
     const which = fixed[0] && fixed[1] ? 2 : fixed[0] ? 0 : 1;
     const q = `_Q${count++}`;
     const constants: string[] = [];
@@ -508,7 +514,7 @@ export function keepIntegrals(source: string) {
         constants.push(...keys[+n].constants);
         return `{${keys[+n].text}}`;
       });
-    keys.push({ text: key, constants });
+    keys[+q.slice(2)] = { text: key, constants };
     const make = `self.dsm_faster.sharedIntegral(${f},BuiltIn.quad,${JSON.stringify(key)},[${constants.join(",")}])`;
     const given = [...new Set(f.match(/\bdsm_\w+/g) ?? [])];
     const more = given.map((name) => `,${name}`).join("");

@@ -323,6 +323,35 @@ Jumps are now looked for directly, with about 55 values of f in place of 1,800.
 That takes the graphs of `floor(at)` and `mod(at, 3)` above from 4.4 and 3.7 ms
 to about 0.9.
 
+**With x inside.** For `∫₀²⁰ sin(xt) dt` no area can be kept, and Desmos starts
+from nothing at every x. Two things help:
+
+- `exactArea.ts`: sums of sin, cos and e^… of a straight line in t, each also
+  times a line, and polynomials up to t³ have a formula. It is written around the
+  middle of the way, so that it keeps its digits as x nears 0.
+- `movingIntegral.ts`: for any other f, the parts that were right for the last x
+  are tried first, each with 31 points and a check on its own error. Jumps are
+  looked for directly. Where Desmos needs fewer values for the same answer, it
+  does the work.
+
+A list inside a Σ, as in `Σ sin(nx)/(n + [1...20]a)`, had missed every shortcut,
+for the same reason as the integrals above. One slider step in ms, in Node:
+
+| Graph                                 | Desmos       | Now   |
+| ------------------------------------- | ------------ | ----- |
+| ∫ `sin(xt + a)`, from 0 to [1...50]   | over 110,000 | 29    |
+| ∫₀ˣ `sin([1...30]at)`                 | 6,650        | 11    |
+| ∫₀¹ `sin([1...300]at)`, single values | 51           | 4.9   |
+| Σ of 1,000 `sin(nx)/(n + [1...20]a)`  | 17,100       | 2,190 |
+
+Values of f for each x: `sin(xt)` to 20 took 2,249 and takes 293 without the
+formula; `cos(3t − x sin t)` 437 and 79. About 156,000 values of random integrals
+with x inside were checked against a much finer sum. Desmos was off in 1.1%. One
+formula was off here, five values of it, in the 11th digit: a jump of 2 riding on
+two thousand million. Desmos's error there is five times larger.
+
+![Bessel functions as integrals](assets/faster-math-moving-integrals.png)
+
 ![Lists, a polar curve and a list of integrals](assets/faster-math-curves.png)
 
 ## 3D surfaces
@@ -403,10 +432,10 @@ Steps answered a second in Chrome:
 | 100 separate rows    | 10         | 41  |
 | 20 polar curves      | 20         | 37  |
 
-A single simple curve is the exception: 175 to 200 answers a second without the
-plugin and 110 to 134 with it. Page and worker are both mostly idle and use less
-time with it on, so this looks like how the two take turns, but that is not
-proven. The screen shows about 57 frames a second either way.
+A single simple curve gains nothing you can see: with and without the plugin one
+question goes to the worker for each frame, is answered in about 1.7 ms, and the
+new picture is there 14.6 ms after the slider moved. (An earlier note here said
+it was slower. That counted messages, not pictures.)
 
 Against untouched Desmos, about 77,000 random curves: over 98% are the same to
 the last digit. Nearly all others wave faster than the places looked at, where
@@ -433,19 +462,16 @@ the way, or loses digits.
 - Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over 12
   or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
-- Integrals with ∞ as an end, with x inside the integrand (∫ sin(xt) dt), or
-  with an end where the integrand is infinite, as 1/√t from 0: Desmos's own way.
+- Integrals with ∞ as an end, or with an end where the integrand is infinite, as 1/√t from 0: Desmos's own way.
 - Huge numbers: nothing yet.
 - 3D surfaces that bend more than their grid can show, such as `sin(x + 20y)`:
   90 values a corner go into looking for the bends, and that detail is real.
   It is about a fifth quicker than at first (35 to 29 ms a step), no more.
   Surfaces full of jumps, such as `floor(ax)`, gained a tenth.
 - With 100 or more separate curves, half the time is the page redrawing rows.
-- A list of integrals with x inside, such as `∫₀^[1...50] sin(xt) dt`, takes over
-  8 s to draw with or without the plugin.
-- Lists of 100 or more plain integrals between fixed ends can still cost more
-  than in Desmos, by a few ms: 7.9 against 6.5 for `t^([1...300] + a)`, 6.6
-  against 4.5 for `1/(t + [1...300]a)`. With hundreds of jumps in each, as
-  ∫₀⁵ `floor([1...100]at)`, it is 43 against 6.
+- An integral that ends where f is not smooth, as `∫₀¹ t^(x² + a) dt`, is
+  Desmos's own work, and finding that out makes it about 30% slower (11.3 to
+  14.8 ms a step). With hundreds of jumps in each of 100 integrals it is about 43
+  against 6, but Desmos's values are wrong from the sixth digit.
 - A sum with mod(i, x) and a power in it, drawn against x, can be about 17%
   slower than in Desmos (1.24 s and 1.46 s a step for 5,000 terms).
