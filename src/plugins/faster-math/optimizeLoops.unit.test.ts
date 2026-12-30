@@ -292,3 +292,32 @@ test("ten million terms take no time", () => {
   for (let i = 0; i < 1000; i++) fast(1e7 + i);
   expect(performance.now() - t).toBeLessThan(100);
 });
+
+describe("waves with a square inside", () => {
+  test.each([
+    [
+      "(BuiltIn.cos((((_14)**2)*x)))",
+      (n: number, x: number) => Math.cos(n * n * x),
+    ],
+    [
+      "((BuiltIn.sin(((((((_14)+(1)))**2)*x)-(_14))))/(_14))",
+      (n: number, x: number) => Math.sin((n + 1) ** 2 * x - n) / n,
+    ],
+  ])("%s", (term, f) => {
+    const { fast, outside } = build(sum(term, "(500)"));
+    expect(outside).toContain("cw0");
+    // With these x the angle itself has no rounding.
+    for (const x of [-3.25, 0, 0.375, 1.5, 7.125]) {
+      let want = 0;
+      for (let n = 1; n <= 500; n++) want += f(n, x);
+      expect(Math.abs(fast(x) - want)).toBeLessThan(5e-13);
+    }
+  });
+
+  test("terms that leave only noise are left to Desmos", () => {
+    const term = "(((-1)**(_14))*((x**(_14))/(BuiltIn.factorial(_14))))";
+    const { fast, plain } = build(sum(term, "(1500)"));
+    expect(fast(30)).toBeCloseTo(Math.exp(-30) - 1, 12);
+    expect(fast(300)).toBe(plain(300));
+  });
+});

@@ -373,6 +373,31 @@ for a wave there is always another one to come.
 
 ![The gamma function, a wave to infinity, and sin(xt)/t](assets/faster-math-endless-integrals.png)
 
+![Integrals of steps, and a sum of sin(n²x)/n²](assets/faster-math-known-jumps.png)
+
+**Jumps at known places** (`kinks.ts`). floor, ceil, round, mod, abs, sign and
+conditions of a line in t jump or bend where the line says so. The integral is
+cut there, and each part needs only seven points. Before, 10% of 18,000
+integrals of two floors had missed a thin step (Desmos: 31%).
+
+**Waves with n² inside** (`curvedWave` in `pieces.ts`). The step from one angle to
+the next is itself a wave, so a sine is worked out once in 32 terms and turned
+in between: 6 to 7 ns a term against 13 to 16, and the total is off by 5·10⁻¹⁵
+instead of 10⁻¹³ after 1,000 terms.
+
+| Graph                                   | Desmos, ms a step | Now |
+| --------------------------------------- | ----------------- | --- |
+| ∫₀⁵ `floor(xt + a)`                     | 234               | 6.0 |
+| ∫₀³ `mod(xt, a)`                        | 798               | 20  |
+| ∫₀³ `abs(t − x) sin(at)`                | 15.8              | 3.3 |
+| ∫₀⁵ `floor([1...100]at)`, single values | 6.4               | 4.1 |
+| Σ of 100 `sin(n²x)/(n² + a)`            | 99                | 40  |
+| Σ of 1,000 `sin(an²x)/n²`               | 2,680             | 492 |
+
+A series such as cos x's at x = 300 has terms of 10¹³⁰ that cancel to less than
+1, and no digit of the total is left. That is now noticed and handed to Desmos.
+Drawing the noise had taken 8.7 s in a view 1,200 wide, where Desmos takes 0.5.
+
 ![Lists, a polar curve and a list of integrals](assets/faster-math-curves.png)
 
 ## 3D surfaces
@@ -484,8 +509,10 @@ the way, or loses digits.
   end of a stretch counts for less than it can be worth, which can cost digits
   from about the 9th beside much larger values. A stricter setting was tried and
   made a value next to a pole worse instead.
-- Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over 12
-  or not whole.
+- Terms that need every one of them: x^(i²), mod(i, m) for m over 12 or not
+  whole. cos(i²x) needs them all too, but each takes less than half the time.
+- A curve like `Σ mod(nx, a)` jumps at so many places that finding them is all
+  the work (280 ms a step, as in Desmos). A remainder itself takes 4 to 8 ns.
 - A sum inside a sum: the inner one is improved, the outer one is not.
 - An integral to ∞ of two waves at once, as sin(t)cos(xt)/t², or of sin(t²):
   halved until it is right, or left to Desmos. `∫ e^(−at² + xt) dt` from −∞ to ∞
@@ -496,10 +523,9 @@ the way, or loses digits.
   It is about a fifth quicker than at first (35 to 29 ms a step), no more.
   Surfaces full of jumps, such as `floor(ax)`, gained a tenth.
 - With 100 or more separate curves, half the time is the page redrawing rows.
-- Steps that cancel for a moment, as in `floor(xt) − floor(t/0.3)`: a stretch
-  too thin for any of the points to fall in is missed. Of 18,000 integrals of
-  two such floors, 10% were off here, by up to about 0.1, and 31% in Desmos.
-- With hundreds of jumps in each of 100 integrals a step takes about 43 ms
-  against 6, but Desmos's values are wrong from the sixth digit.
+- Steps that cancel for a moment, as in `floor(xt) − floor(t/0.3)`, are exact
+  where x is inside or both ends are fixed. With x as an end, as in
+  `∫₀ˣ (floor(at) − floor(bt)) dt`, a stretch too thin for any of the points to
+  fall in can still be missed, and so can jumps of a floor of a curve.
 - A sum with mod(i, x) and a power in it, drawn against x, can be about 17%
   slower than in Desmos (1.24 s and 1.46 s a step for 5,000 terms).

@@ -1,6 +1,7 @@
 import {
   type Node,
   bin,
+  COMPARISONS,
   linear,
   mentions,
   namePlaces,
@@ -208,6 +209,52 @@ export function waveSlope(text: string, t: string) {
   if (n) visit(n);
   if (odd || slopes.size !== 1) return undefined;
   return unnamePlaces([...slopes][0].replace(/\$(?=[A-Za-z])/g, ""));
+}
+
+/** The functions that jump or bend where a line reaches a whole number. */
+const STEPS: Record<string, number | undefined> = {
+  "Math.floor": 0,
+  "BuiltIn.floor": 0,
+  "Math.ceil": 0,
+  "BuiltIn.ceil": 0,
+  "Math.round": 0.5,
+  "BuiltIn.round": 0.5,
+};
+const AT_ZERO = new Set(["Math.abs", "BuiltIn.abs", "BuiltIn.sign"]);
+
+/**
+ * Where f(t) jumps or bends, as slope, offset, period in turn: at each t with
+ * slope·t + offset a multiple of the period, or 0 if that is infinite. Not all
+ * of them need be found. Undefined if there are none.
+ */
+export function kinksOf(text: string, t: string) {
+  const n = body(namePlaces(text));
+  const found = new Set<string>();
+  const place = (n: Node, period: Node, shift = 0) => {
+    const l = linear(n, t);
+    if (!l || (l.slope.t === "num" && l.slope.v === 0)) return;
+    const offset = bin("+", l.offset, num(shift));
+    found.add([l.slope, offset, period].map(print).join(","));
+  };
+  const visit = (n: Node) => {
+    if (n.t === "neg") visit(n.a);
+    else if (n.t === "bin") {
+      visit(n.a);
+      visit(n.b);
+    } else if (n.t === "call") {
+      n.args.forEach(visit);
+      const [a, b] = n.args;
+      const shift = STEPS[n.f];
+      if (shift !== undefined && n.args.length === 1) place(a, num(1), shift);
+      else if (AT_ZERO.has(n.f)) place(a, num(Infinity));
+      else if (n.f === "BuiltIn.mod" && !mentions(b, t)) place(a, b);
+      else if (COMPARISONS.has(n.f)) place(bin("-", a, b), num(Infinity));
+    }
+  };
+  if (n) visit(n);
+  if (found.size === 0 || found.size > 6) return undefined;
+  const all = [...found].join(",").replace(/\$(?=[A-Za-z])/g, "");
+  return unnamePlaces(all);
 }
 
 /** ∫ s·sin(αs) ds from −h to h is 2h² times this, of u = αh. */

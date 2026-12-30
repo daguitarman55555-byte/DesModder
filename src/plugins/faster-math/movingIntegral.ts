@@ -1,4 +1,5 @@
 import { endlessWave } from "./endlessWave";
+import { betweenKinks } from "./kinks";
 import { RoughEnds } from "./roughEnds";
 
 /**
@@ -165,6 +166,19 @@ export class MovingIntegral {
     }
     // Nothing but rounding is left, as in ∫ sin over a full turn.
     return Math.abs(total) <= 2 ** -50 * this.scale ? 0 : total;
+  }
+
+  /** The area from a to b with nothing kept, or NaN if it is a hard one. */
+  fresh(f: Fn, a: number, b: number) {
+    if (this.busy) return NaN;
+    this.busy = true;
+    this.f = f;
+    this.high = this.low = this.scale = this.used = 0;
+    try {
+      return this.smooth(a, b, 0) ? this.high + this.low : NaN;
+    } finally {
+      this.busy = false;
+    }
   }
 
   private leaveIt() {
@@ -439,13 +453,31 @@ export function movingIntegral(quad: Quad) {
     }
     return sum;
   };
-  const of = (f: Fn, lo: number, hi: number, slope?: number) => {
+  let between: MovingIntegral | undefined;
+  const of = (
+    f: Fn,
+    lo: number,
+    hi: number,
+    slope?: number,
+    kinks?: number[]
+  ) => {
+    if (kinks && hi - lo < Infinity) {
+      const part = (between ??= new MovingIntegral(() => NaN));
+      const sum = betweenKinks(f, lo, hi, kinks, (a, b) => part.fresh(f, a, b));
+      if (!Number.isNaN(sum)) return sum;
+    }
     if (slope && hi - lo === Infinity) {
       const sum = wave(f, lo, hi, slope);
       if (!Number.isNaN(sum)) return sum;
     }
     return m.of(f, lo, hi);
   };
-  return (f: Fn, lo: number, hi: number, slope?: number): number =>
-    lo > hi ? -of(f, hi, lo, slope) : of(f, lo, hi, slope);
+  return (
+    f: Fn,
+    lo: number,
+    hi: number,
+    slope?: number,
+    kinks?: number[]
+  ): number =>
+    lo > hi ? -of(f, hi, lo, slope, kinks) : of(f, lo, hi, slope, kinks);
 }

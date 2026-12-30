@@ -55,6 +55,77 @@ export interface Piece {
   direct: Node;
 }
 
+/** curve·i² + slope·i + offset, inside a sine or cosine. */
+export interface Curved extends Wave {
+  curve: Node;
+}
+
+/** Offsets past this would lose digits when (i + c)² is multiplied out. */
+const SMALL_OFFSET = 16;
+
+/** `n` as a square in the index, or undefined, also if it is a line. */
+function squareIn(n: Node, index: string): Omit<Curved, "f"> | undefined {
+  type Square = Omit<Curved, "f">;
+  const times = (a: Node, k: Node) =>
+    a.t === "num" && a.v === 0 ? num(0) : bin("*", a, k);
+  const product = (a: Node, b: Node): Square | undefined => {
+    const [p, q] = [linear(a, index), linear(b, index)];
+    if (!p || !q) return undefined;
+    for (const { offset } of [p, q])
+      if (offset.t !== "num" || Math.abs(offset.v) > SMALL_OFFSET)
+        return undefined;
+    return {
+      curve: bin("*", p.slope, q.slope),
+      slope: bin("+", times(p.offset, q.slope), times(q.offset, p.slope)),
+      offset: bin("*", p.offset, q.offset),
+    };
+  };
+  const read = (n: Node): Square | undefined => {
+    const l = linear(n, index);
+    if (l) return { curve: num(0), ...l };
+    const each = (s: Square | undefined, f: (n: Node) => Node) =>
+      s && { curve: f(s.curve), slope: f(s.slope), offset: f(s.offset) };
+    if (n.t === "neg") return each(read(n.a), neg);
+    const raised = asPower(n);
+    if (raised) {
+      const { base, exponent } = raised;
+      return exponent.t === "num" && exponent.v === 2
+        ? product(base, base)
+        : undefined;
+    }
+    if (n.t !== "bin") return undefined;
+    const { op } = n;
+    if (op === "*") {
+      if (!mentions(n.b, index)) return each(read(n.a), (a) => times(a, n.b));
+      if (!mentions(n.a, index)) return each(read(n.b), (b) => times(b, n.a));
+      return product(n.a, n.b);
+    }
+    if (op === "/") {
+      if (mentions(n.b, index)) return undefined;
+      return each(read(n.a), (a) =>
+        a.t === "num" && a.v === 0 ? a : bin("/", a, n.b)
+      );
+    }
+    const [a, b] = [read(n.a), read(n.b)];
+    if (!a || !b) return undefined;
+    return {
+      curve: bin(op, a.curve, b.curve),
+      slope: bin(op, a.slope, b.slope),
+      offset: bin(op, a.offset, b.offset),
+    };
+  };
+  const s = read(n);
+  return s && mayVary(s.curve) ? s : undefined;
+}
+
+/** sin(x·i²) and the like, which turn by steps that turn themselves. */
+export function curvedWave(n: Node, index: string): Curved | undefined {
+  if (n.t !== "call" || (n.f !== "BuiltIn.sin" && n.f !== "BuiltIn.cos"))
+    return undefined;
+  const s = squareIn(n.args[0], index);
+  return s && { f: n.f, ...s };
+}
+
 /** The value depends on nothing that changes between calls. */
 export function isFixed(n: Node, index: string) {
   for (const name of names(n))
@@ -256,7 +327,7 @@ export function hasShortcut(p: Piece, index: string): boolean {
     p.geometrics.length + p.factorials.length > 0 ||
     p.chooses.length + p.waves.length > 0 ||
     costs(p.scale) ||
-    p.rest.some((r) => hasSteadyPart(r, index))
+    p.rest.some((r) => hasSteadyPart(r, index) || curvedWave(r, index))
   );
 }
 /**

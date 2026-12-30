@@ -401,3 +401,23 @@ testWithPage(
     return clean;
   }
 );
+
+testWithPage("Known jumps and squares in waves are exact", async (driver) => {
+  const got = await values(driver, [
+    "f(x)=\\int_{0}^{5}\\operatorname{floor}\\left(xt\\right)dt",
+    "f(200)",
+    "\\operatorname{total}\\left(\\int_{0}^{1}\\operatorname{floor}\\left(\\left[1...40\\right]t\\right)dt\\right)",
+    "g(x)=\\sum_{n=1}^{500}\\cos\\left(n^{2}x\\right)",
+    "g(0.375)",
+  ]);
+  // Each of the 1,000 steps is 1/200 wide.
+  expect(got[1]).toBeCloseTo((999 * 1000) / 2 / 200, 9);
+  // ∫₀¹ floor(kt) dt is (k − 1)/2.
+  expect(got[2]).toBeCloseTo(390, 10);
+  let want = 0;
+  for (let n = 1; n <= 500; n++) want += Math.cos(n * n * 0.375);
+  expect(got[4]).toBeCloseTo(want, 11);
+
+  await driver.clean();
+  return clean;
+});

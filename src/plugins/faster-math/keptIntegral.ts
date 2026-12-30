@@ -1,4 +1,4 @@
-import { exactArea, waveSlope } from "./exactArea";
+import { exactArea, kinksOf, waveSlope } from "./exactArea";
 import { findJump, inside, looked, movingIntegral } from "./movingIntegral";
 import { RoughEnds } from "./roughEnds";
 
@@ -514,16 +514,18 @@ export function keepIntegrals(source: string) {
       }
     }
     const fixed = bounds.map((b) => isSettled(b, []));
+    const kinks = kinksOf(text.slice(open + 1, close), name);
     // Nothing to keep where f changes too, or both ends. Nor in a list of
     // single values, with an f for each.
     if (
       !isSettled(f, [name]) ||
       (!fixed[0] && !fixed[1]) ||
-      (fixed[0] && fixed[1] && /\bdsm_/.test(f))
+      (fixed[0] && fixed[1] && (kinks !== undefined || /\bdsm_/.test(f)))
     ) {
       const m = `_M${count++}`;
       outside += `const ${m}=self.dsm_faster.movingIntegral(BuiltIn.quad);\n`;
-      text = `${text.slice(0, at)}${m}(${text.slice(at + "BuiltIn.quad(".length)}`;
+      const more = kinks === undefined ? "" : `,0,[${kinks}]`;
+      text = `${text.slice(0, at)}${m}(${[f, ...bounds].join(",")}${more})${text.slice(end + 1)}`;
       continue;
     }
     const which = fixed[0] && fixed[1] ? 2 : fixed[0] ? 0 : 1;

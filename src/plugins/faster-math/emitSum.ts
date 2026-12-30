@@ -11,6 +11,7 @@ import {
 } from "./ast";
 import {
   addends,
+  curvedWave,
   isFixed,
   isFixedPiece,
   type Piece,
@@ -217,7 +218,16 @@ export function emitPiece(
     };
   }
 
-  const blocks = emitSmooth(p, index, tag, "q", endless);
+  // Blocks are for a slow change, which a wave in i² has only near 0.
+  const curved = !endless && p.rest.some((r) => curvedWave(r, index));
+  const blocks = emitSmooth(
+    p,
+    index,
+    tag,
+    "q",
+    endless,
+    curved ? KEEP_BELOW : undefined
+  );
   const running = emitRunning(p, index, printer, scale, settles, endless);
   if (endless && blocks)
     return {
@@ -385,14 +395,32 @@ function emitRunning(
     fresh += `{const p=${slope}*${i},a=p+${offset},e=_ta(${slope},${i},p,${offset},a),C=BuiltIn.cos(a),D=BuiltIn.sin(a);c${j}=C===0?0:C-D*e;s${j}=D===0?0:D+C*e;}`;
     turn += `{const q=c${j}*cd${j}-s${j}*sd${j};s${j}=s${j}*cd${j}+c${j}*sd${j};c${j}=q;}`;
   });
-  const refresh = fresh ? `if(((${i}-lo)&${REFRESH - 1})===0){${fresh}}` : "";
-  if (fresh) step += `if(((${i}-lo)&${REFRESH - 1})!==${REFRESH - 1}){${turn}}`;
+  // Here the step from one angle to the next is itself a wave.
+  const curved: string[] = [];
+  const others = p.rest.filter((r) => {
+    const w = curvedWave(r, i);
+    if (!w) return true;
+    const k = curved.length;
+    const q = printer.steady(w.curve);
+    const b = printer.steady(w.slope);
+    const o = printer.steady(w.offset);
+    start += `const cq${k}=Math.cos(2*${q}),sq${k}=Math.sin(2*${q});let cw${k}=0,sw${k}=0,cv${k}=0,sv${k}=0;`;
+    fresh += `{const n=${i}*${i},p=${q}*n,r=${b}*${i},u=p+r,a=u+${o},l=_tp(${q},n,p)+_tp(${b},${i},r)+_se(p,r)+_se(u,${o}),e=l===l?l:0,C=BuiltIn.cos(a),D=BuiltIn.sin(a);cw${k}=C===0?0:C-D*e;sw${k}=D===0?0:D+C*e;}`;
+    fresh += `{const n=2*${i}+1,p=${q}*n,a=p+${b},l=_tp(${q},n,p)+_se(p,${b}),e=l===l?l:0,C=Math.cos(a),D=Math.sin(a);cv${k}=C-D*e;sv${k}=D+C*e;}`;
+    turn += `{const q=cw${k}*cv${k}-sw${k}*sv${k};sw${k}=sw${k}*cv${k}+cw${k}*sv${k};cw${k}=q;const v=cv${k}*cq${k}-sv${k}*sq${k};sv${k}=sv${k}*cq${k}+cv${k}*sq${k};cv${k}=v;}`;
+    curved.push(`${w.f === "BuiltIn.sin" ? "sw" : "cw"}${k}`);
+    return false;
+  });
+  const every = (curved.length > 0 ? 2 * REFRESH : REFRESH) - 1;
+  const refresh = fresh ? `if(((${i}-lo)&${every})===0){${fresh}}` : "";
+  if (fresh) step += `if(((${i}-lo)&${every})!==${every}){${turn}}`;
 
   const powers = p.powers.map((q) => printer.changing(q.value));
   const size = [...factors, ...powers].join("*") || "1";
   const swing = [
     ...p.waves.map((w, j) => `${w.f === "BuiltIn.sin" ? "s" : "c"}${j}`),
-    ...p.rest.map((r) => printer.changing(r)),
+    ...curved,
+    ...others.map((r) => printer.changing(r)),
   ].join("*");
   const inside = printer.takeInside();
 
@@ -464,7 +492,15 @@ function emitRunning(
     settled = `{const w=W(Math.abs(${m}),Math.abs(s)*${2 ** -56},${i});if(w>0&&s!==0)break;if(w<0||++N>${MOST_ALONE})return NaN;}`;
   }
 
-  const total = `${watch}for(let ${i}=lo;;){${refresh}${inside}const m=${size};${odd}${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${settled}${step}${i}++;}`;
+  // Terms far past 10³⁰ that cancel to next to nothing leave only noise, even
+  // with twice the usual digits. Drawing that noise takes longest of all.
+  const cancels = below !== "" && !endless;
+  const largest = cancels ? "{const a=Math.abs(m);if(a>M)M=a;}" : "";
+  const noise = cancels
+    ? `if(M>${2 ** 100}&&Math.abs(s+z)<M*${2 ** -90})return NaN;`
+    : "";
+  if (cancels) start += "let M=0;";
+  const total = `${watch}for(let ${i}=lo;;){${refresh}${inside}const m=${size};${odd}${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}${largest}if(${i}>=hi)break;${stop}${settled}${step}${i}++;}${noise}`;
   return `{${printer.before.join("")}${start}let s=0,z=0;${total}${addTo("S", "Z", `s*${scale}`)}${addTo("S", "Z", `z*${scale}`)}}`;
 }
 
