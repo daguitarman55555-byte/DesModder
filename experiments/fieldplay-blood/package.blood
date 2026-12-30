@@ -1,0 +1,5 @@
+Package {
+    name: "fieldplay_blood"
+    entry: "fieldplay_blood.main"
+    ffi: Ffi { symbols: ["fieldplay_*"] }
+}

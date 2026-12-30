@@ -1,0 +1,328 @@
+// Shifted-population D2Q9 with Guo forcing, specialized for periodic float64.
+// Based on src/field-rendering/sim/lbm/d2q9.ts (MIT); same population ordering.
+namespace fieldplay_blood
+
+pub fn main() {}
+
+// Host supplies disjoint buffers of 9*N, 9*N and 3*N doubles.
+// This kernel uses no heap allocation and does not change the arithmetic model.
+@export("fieldplay_periodic_step")
+pub fn periodic_step(src: [f64], mut dst: [f64], mut macro: [f64], nx: u32, ny: u32, tau: f64, fx: f64, fy: f64, smag: f64) -> i32 {
+    if nx == 0 || ny == 0 || nx > 8192 || ny > 8192 { return 0 }
+    let width = nx.to_u64()
+    let height = ny.to_u64()
+    let n = width * height
+    if src.len() != 9 * n || dst.len() != 9 * n || macro.len() != 3 * n { return 0 }
+    if !(tau > 0.5 && smag >= 0.0) { return 0 }
+    let omega = 1.0 / tau
+    for y in 0..height {
+        let row = y * width
+        let prev = if y == 0 { (height - 1) * width } else { row - width }
+        let next = if y + 1 == height { 0 } else { row + width }
+        let x: u64 = 0
+        while x < width {
+            let xm = if x == 0 { width - 1 } else { x - 1 }
+            let xp = if x + 1 == width { 0 } else { x + 1 }
+            let k = row + x
+            let left = row + xm
+            let right = row + xp
+            let up = prev + x
+            let down = next + x
+            let up_left = prev + xm
+            let up_right = prev + xp
+            let down_left = next + xm
+            let down_right = next + xp
+            if x > 0 && x + 2 < width {
+                let vfx = std.simd.f64x2.splat(fx)
+                let vfy = std.simd.f64x2.splat(fy)
+                let vomega = std.simd.f64x2.splat(omega)
+                let vtau = std.simd.f64x2.splat(tau)
+                let vsmag = std.simd.f64x2.splat(smag)
+                let g0 = std.simd.f64x2.load_slice(src, 0 * n + k)
+                let g1 = std.simd.f64x2.load_slice(src, 1 * n + left)
+                let g2 = std.simd.f64x2.load_slice(src, 2 * n + up)
+                let g3 = std.simd.f64x2.load_slice(src, 3 * n + right)
+                let g4 = std.simd.f64x2.load_slice(src, 4 * n + down)
+                let g5 = std.simd.f64x2.load_slice(src, 5 * n + up_left)
+                let g6 = std.simd.f64x2.load_slice(src, 6 * n + up_right)
+                let g7 = std.simd.f64x2.load_slice(src, 7 * n + down_right)
+                let g8 = std.simd.f64x2.load_slice(src, 8 * n + down_left)
+                let dr = g0 + g1 + g2 + g3 + g4 + g5 + g6 + g7 + g8
+                let rho = std.simd.f64x2.splat(1.0) + dr
+                let jx = g1 - g3 + g5 - g6 - g7 + g8
+                let jy = g2 - g4 + g5 + g6 - g7 - g8
+                let ux = (jx + std.simd.f64x2.splat(0.5) * vfx) / rho
+                let uy = (jy + std.simd.f64x2.splat(0.5) * vfy) / rho
+                let usq = std.simd.f64x2.splat(1.5) * (ux * ux + uy * uy)
+                let cu0 = std.simd.f64x2.splat(0.0) * ux + std.simd.f64x2.splat(0.0) * uy
+                let eq0 = (std.simd.f64x2.splat(4.0) / std.simd.f64x2.splat(9.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu0 + std.simd.f64x2.splat(4.5) * cu0 * cu0 - usq))
+                let cu1 = std.simd.f64x2.splat(1.0) * ux + std.simd.f64x2.splat(0.0) * uy
+                let eq1 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu1 + std.simd.f64x2.splat(4.5) * cu1 * cu1 - usq))
+                let cu2 = std.simd.f64x2.splat(0.0) * ux + std.simd.f64x2.splat(1.0) * uy
+                let eq2 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu2 + std.simd.f64x2.splat(4.5) * cu2 * cu2 - usq))
+                let cu3 = std.simd.f64x2.splat(-1.0) * ux + std.simd.f64x2.splat(0.0) * uy
+                let eq3 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu3 + std.simd.f64x2.splat(4.5) * cu3 * cu3 - usq))
+                let cu4 = std.simd.f64x2.splat(0.0) * ux + std.simd.f64x2.splat(-1.0) * uy
+                let eq4 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu4 + std.simd.f64x2.splat(4.5) * cu4 * cu4 - usq))
+                let cu5 = std.simd.f64x2.splat(1.0) * ux + std.simd.f64x2.splat(1.0) * uy
+                let eq5 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu5 + std.simd.f64x2.splat(4.5) * cu5 * cu5 - usq))
+                let cu6 = std.simd.f64x2.splat(-1.0) * ux + std.simd.f64x2.splat(1.0) * uy
+                let eq6 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu6 + std.simd.f64x2.splat(4.5) * cu6 * cu6 - usq))
+                let cu7 = std.simd.f64x2.splat(-1.0) * ux + std.simd.f64x2.splat(-1.0) * uy
+                let eq7 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu7 + std.simd.f64x2.splat(4.5) * cu7 * cu7 - usq))
+                let cu8 = std.simd.f64x2.splat(1.0) * ux + std.simd.f64x2.splat(-1.0) * uy
+                let eq8 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (dr + rho * (std.simd.f64x2.splat(3.0) * cu8 + std.simd.f64x2.splat(4.5) * cu8 * cu8 - usq))
+                let w = vomega
+                if smag > 0.0 {
+                    let xx = (g1-eq1)+(g3-eq3)+(g5-eq5)+(g6-eq6)+(g7-eq7)+(g8-eq8)+ux*vfx
+                    let yy = (g2-eq2)+(g4-eq4)+(g5-eq5)+(g6-eq6)+(g7-eq7)+(g8-eq8)+uy*vfy
+                    let xy = (g5-eq5)-(g6-eq6)+(g7-eq7)-(g8-eq8)+std.simd.f64x2.splat(0.5)*(ux*vfy+uy*vfx)
+                    let stress = std.simd.f64x2.sqrt(xx*xx+yy*yy+std.simd.f64x2.splat(2.0)*(xy*xy))
+                    let tau_eff = std.simd.f64x2.splat(0.5)*(vtau+std.simd.f64x2.sqrt(vtau*vtau+std.simd.f64x2.splat(18.0)*std.simd.f64x2.splat(1.4142135623730951)*(vsmag*vsmag)*stress/rho))
+                    w = std.simd.f64x2.splat(1.0)/tau_eff
+                }
+                let keep = std.simd.f64x2.splat(1.0) - w
+                let source = std.simd.f64x2.splat(1.0) - std.simd.f64x2.splat(0.5) * w
+                let cf0 = std.simd.f64x2.splat(0.0) * vfx + std.simd.f64x2.splat(0.0) * vfy
+                let s0 = (std.simd.f64x2.splat(4.0) / std.simd.f64x2.splat(9.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(0.0) - ux) * vfx + (std.simd.f64x2.splat(0.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu0 * cf0)
+                std.simd.f64x2.store_slice(keep * g0 + w * eq0 + source * s0, mut dst, 0 * n + k)
+                let cf1 = std.simd.f64x2.splat(1.0) * vfx + std.simd.f64x2.splat(0.0) * vfy
+                let s1 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(1.0) - ux) * vfx + (std.simd.f64x2.splat(0.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu1 * cf1)
+                std.simd.f64x2.store_slice(keep * g1 + w * eq1 + source * s1, mut dst, 1 * n + k)
+                let cf2 = std.simd.f64x2.splat(0.0) * vfx + std.simd.f64x2.splat(1.0) * vfy
+                let s2 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(0.0) - ux) * vfx + (std.simd.f64x2.splat(1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu2 * cf2)
+                std.simd.f64x2.store_slice(keep * g2 + w * eq2 + source * s2, mut dst, 2 * n + k)
+                let cf3 = std.simd.f64x2.splat(-1.0) * vfx + std.simd.f64x2.splat(0.0) * vfy
+                let s3 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(-1.0) - ux) * vfx + (std.simd.f64x2.splat(0.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu3 * cf3)
+                std.simd.f64x2.store_slice(keep * g3 + w * eq3 + source * s3, mut dst, 3 * n + k)
+                let cf4 = std.simd.f64x2.splat(0.0) * vfx + std.simd.f64x2.splat(-1.0) * vfy
+                let s4 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(9.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(0.0) - ux) * vfx + (std.simd.f64x2.splat(-1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu4 * cf4)
+                std.simd.f64x2.store_slice(keep * g4 + w * eq4 + source * s4, mut dst, 4 * n + k)
+                let cf5 = std.simd.f64x2.splat(1.0) * vfx + std.simd.f64x2.splat(1.0) * vfy
+                let s5 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(1.0) - ux) * vfx + (std.simd.f64x2.splat(1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu5 * cf5)
+                std.simd.f64x2.store_slice(keep * g5 + w * eq5 + source * s5, mut dst, 5 * n + k)
+                let cf6 = std.simd.f64x2.splat(-1.0) * vfx + std.simd.f64x2.splat(1.0) * vfy
+                let s6 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(-1.0) - ux) * vfx + (std.simd.f64x2.splat(1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu6 * cf6)
+                std.simd.f64x2.store_slice(keep * g6 + w * eq6 + source * s6, mut dst, 6 * n + k)
+                let cf7 = std.simd.f64x2.splat(-1.0) * vfx + std.simd.f64x2.splat(-1.0) * vfy
+                let s7 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(-1.0) - ux) * vfx + (std.simd.f64x2.splat(-1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu7 * cf7)
+                std.simd.f64x2.store_slice(keep * g7 + w * eq7 + source * s7, mut dst, 7 * n + k)
+                let cf8 = std.simd.f64x2.splat(1.0) * vfx + std.simd.f64x2.splat(-1.0) * vfy
+                let s8 = (std.simd.f64x2.splat(1.0) / std.simd.f64x2.splat(36.0)) * (std.simd.f64x2.splat(3.0) * ((std.simd.f64x2.splat(1.0) - ux) * vfx + (std.simd.f64x2.splat(-1.0) - uy) * vfy) + std.simd.f64x2.splat(9.0) * cu8 * cf8)
+                std.simd.f64x2.store_slice(keep * g8 + w * eq8 + source * s8, mut dst, 8 * n + k)
+                std.simd.f64x2.store_slice(dr, mut macro, k)
+                std.simd.f64x2.store_slice(ux, mut macro, n + k)
+                std.simd.f64x2.store_slice(uy, mut macro, 2 * n + k)
+                x += 2
+                continue
+            }
+            let g0 = src[0 * n + k]
+            let g1 = src[1 * n + left]
+            let g2 = src[2 * n + up]
+            let g3 = src[3 * n + right]
+            let g4 = src[4 * n + down]
+            let g5 = src[5 * n + up_left]
+            let g6 = src[6 * n + up_right]
+            let g7 = src[7 * n + down_right]
+            let g8 = src[8 * n + down_left]
+            let dr = g0 + g1 + g2 + g3 + g4 + g5 + g6 + g7 + g8
+            let rho = 1.0 + dr
+            let jx = g1 - g3 + g5 - g6 - g7 + g8
+            let jy = g2 - g4 + g5 + g6 - g7 - g8
+            let ux = (jx + 0.5 * fx) / rho
+            let uy = (jy + 0.5 * fy) / rho
+            let usq = 1.5 * (ux * ux + uy * uy)
+            let cu0 = 0.0 * ux + 0.0 * uy
+            let eq0 = (4.0 / 9.0) * (dr + rho * (3.0 * cu0 + 4.5 * cu0 * cu0 - usq))
+            let cu1 = 1.0 * ux + 0.0 * uy
+            let eq1 = (1.0 / 9.0) * (dr + rho * (3.0 * cu1 + 4.5 * cu1 * cu1 - usq))
+            let cu2 = 0.0 * ux + 1.0 * uy
+            let eq2 = (1.0 / 9.0) * (dr + rho * (3.0 * cu2 + 4.5 * cu2 * cu2 - usq))
+            let cu3 = -1.0 * ux + 0.0 * uy
+            let eq3 = (1.0 / 9.0) * (dr + rho * (3.0 * cu3 + 4.5 * cu3 * cu3 - usq))
+            let cu4 = 0.0 * ux + -1.0 * uy
+            let eq4 = (1.0 / 9.0) * (dr + rho * (3.0 * cu4 + 4.5 * cu4 * cu4 - usq))
+            let cu5 = 1.0 * ux + 1.0 * uy
+            let eq5 = (1.0 / 36.0) * (dr + rho * (3.0 * cu5 + 4.5 * cu5 * cu5 - usq))
+            let cu6 = -1.0 * ux + 1.0 * uy
+            let eq6 = (1.0 / 36.0) * (dr + rho * (3.0 * cu6 + 4.5 * cu6 * cu6 - usq))
+            let cu7 = -1.0 * ux + -1.0 * uy
+            let eq7 = (1.0 / 36.0) * (dr + rho * (3.0 * cu7 + 4.5 * cu7 * cu7 - usq))
+            let cu8 = 1.0 * ux + -1.0 * uy
+            let eq8 = (1.0 / 36.0) * (dr + rho * (3.0 * cu8 + 4.5 * cu8 * cu8 - usq))
+            let w = omega
+            if smag > 0.0 {
+                let xx = (g1-eq1)+(g3-eq3)+(g5-eq5)+(g6-eq6)+(g7-eq7)+(g8-eq8)+ux*fx
+                let yy = (g2-eq2)+(g4-eq4)+(g5-eq5)+(g6-eq6)+(g7-eq7)+(g8-eq8)+uy*fy
+                let xy = (g5-eq5)-(g6-eq6)+(g7-eq7)-(g8-eq8)+0.5*(ux*fy+uy*fx)
+                let stress = std.f64.sqrt(xx*xx+yy*yy+2.0*(xy*xy))
+                let tau_eff = 0.5*(tau+std.f64.sqrt(tau*tau+18.0*1.4142135623730951*(smag*smag)*stress/rho))
+                w = 1.0/tau_eff
+            }
+            let keep = 1.0 - w
+            let source = 1.0 - 0.5 * w
+            let cf0 = 0.0 * fx + 0.0 * fy
+            let s0 = (4.0 / 9.0) * (3.0 * ((0.0 - ux) * fx + (0.0 - uy) * fy) + 9.0 * cu0 * cf0)
+            dst[0 * n + k] = keep * g0 + w * eq0 + source * s0
+            let cf1 = 1.0 * fx + 0.0 * fy
+            let s1 = (1.0 / 9.0) * (3.0 * ((1.0 - ux) * fx + (0.0 - uy) * fy) + 9.0 * cu1 * cf1)
+            dst[1 * n + k] = keep * g1 + w * eq1 + source * s1
+            let cf2 = 0.0 * fx + 1.0 * fy
+            let s2 = (1.0 / 9.0) * (3.0 * ((0.0 - ux) * fx + (1.0 - uy) * fy) + 9.0 * cu2 * cf2)
+            dst[2 * n + k] = keep * g2 + w * eq2 + source * s2
+            let cf3 = -1.0 * fx + 0.0 * fy
+            let s3 = (1.0 / 9.0) * (3.0 * ((-1.0 - ux) * fx + (0.0 - uy) * fy) + 9.0 * cu3 * cf3)
+            dst[3 * n + k] = keep * g3 + w * eq3 + source * s3
+            let cf4 = 0.0 * fx + -1.0 * fy
+            let s4 = (1.0 / 9.0) * (3.0 * ((0.0 - ux) * fx + (-1.0 - uy) * fy) + 9.0 * cu4 * cf4)
+            dst[4 * n + k] = keep * g4 + w * eq4 + source * s4
+            let cf5 = 1.0 * fx + 1.0 * fy
+            let s5 = (1.0 / 36.0) * (3.0 * ((1.0 - ux) * fx + (1.0 - uy) * fy) + 9.0 * cu5 * cf5)
+            dst[5 * n + k] = keep * g5 + w * eq5 + source * s5
+            let cf6 = -1.0 * fx + 1.0 * fy
+            let s6 = (1.0 / 36.0) * (3.0 * ((-1.0 - ux) * fx + (1.0 - uy) * fy) + 9.0 * cu6 * cf6)
+            dst[6 * n + k] = keep * g6 + w * eq6 + source * s6
+            let cf7 = -1.0 * fx + -1.0 * fy
+            let s7 = (1.0 / 36.0) * (3.0 * ((-1.0 - ux) * fx + (-1.0 - uy) * fy) + 9.0 * cu7 * cf7)
+            dst[7 * n + k] = keep * g7 + w * eq7 + source * s7
+            let cf8 = 1.0 * fx + -1.0 * fy
+            let s8 = (1.0 / 36.0) * (3.0 * ((1.0 - ux) * fx + (-1.0 - uy) * fy) + 9.0 * cu8 * cf8)
+            dst[8 * n + k] = keep * g8 + w * eq8 + source * s8
+            macro[k] = dr
+            macro[n + k] = ux
+            macro[2 * n + k] = uy
+            x += 1
+        }
+    }
+    1
+}
+
+// Native compiler tests also exercise the exported ABI body independently of JS.
+test "periodic stationary rest is invariant" {
+    let src: Vec<f64> = Vec.filled(9 * 4, 0.0)
+    let dst: Vec<f64> = Vec.filled(9 * 4, 0.0)
+    let macro: Vec<f64> = Vec.filled(3 * 4, 0.0)
+    assert periodic_step(src, mut dst, mut macro, 2, 2, 0.8, 0.0, 0.0, 0.0) == 1
+    for g in dst { assert g == 0.0 }
+    for m in macro { assert m == 0.0 }
+}
+
+test "invalid slices do not modify destination" {
+    let src: Vec<f64> = Vec.filled(9, 0.0)
+    let dst: Vec<f64> = Vec.filled(8, 1.0)
+    let macro: Vec<f64> = Vec.filled(3, 0.0)
+    assert periodic_step(src, mut dst, mut macro, 1, 1, 0.8, 0.0, 0.0, 0.0) == 0
+    for g in dst { assert g == 1.0 }
+}
+
+// Rest pressure contribution: every link carries an integer multiple of 1/18.
+// Visit the target body's cells, not every fluid cell's eight neighbours.
+// Bound the fluid-side coordinates exactly as the TypeScript box does.
+@export("fieldplay_rest_share")
+pub fn rest_share(solid: [u8], mut out: [f64], nx: u32, ny: u32, body: u32, periodic_flags: u32, i0: u32, j0: u32, i1: u32, j1: u32) -> i32 {
+    if nx == 0 || ny == 0 || nx > 8192 || ny > 8192 || body == 0 || body > 255 || periodic_flags > 3 { return 0 }
+    let periodic_x = (periodic_flags & 1) != 0
+    let periodic_y = (periodic_flags & 2) != 0
+    let width = nx.to_u64()
+    let height = ny.to_u64()
+    if solid.len() != width * height || out.len() != 2 || i0 > i1 || j0 > j1 || i1 >= nx || j1 >= ny { return 0 }
+    let x0 = i0.to_i64()
+    let x1 = i1.to_i64()
+    let y0 = j0.to_i64()
+    let y1 = j1.to_i64()
+    let w = nx.to_i64()
+    let h = ny.to_i64()
+    let sum_x: i64 = 0
+    let sum_y: i64 = 0
+    // When periodic the caller supplies the full domain; otherwise only
+    // solid cells within one cell of the fluid scan box can contribute.
+    let sx0 = if periodic_x || periodic_y { 0 } else { std.num.max(0, x0 - 1) }
+    let sy0 = if periodic_x || periodic_y { 0 } else { std.num.max(0, y0 - 1) }
+    let sx1 = if periodic_x || periodic_y { w - 1 } else { std.num.min(w - 1, x1 + 1) }
+    let sy1 = if periodic_x || periodic_y { h - 1 } else { std.num.min(h - 1, y1 + 1) }
+    for y in sy0..=sy1 {
+        let x = sx0
+        while x <= sx1 {
+            // Sparse body scan: skip 16 unrelated cells at once.
+            if x + 15 <= sx1 {
+                let block = std.simd.u8x16.load_slice(solid, (y*w+x).to_u64())
+                let mask = std.simd.boolx16.bitmask(std.simd.u8x16.in_range(block, body.to_u8(), body.to_u8()))
+                if mask == 0 {
+                    x += 16
+                    continue
+                }
+                // Interior groups: count all target-to-fluid links in parallel.
+                if x > x0 && x + 16 <= x1 && y > y0 && y < y1 && x > 0 && x+16 < w && y > 0 && y+1 < h {
+                    let k = (y*w+x).to_u64()
+                    let v0 = std.simd.u8x16.load_slice(solid, k + 1)
+                    let c0 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v0, 0, 0))).to_i64()
+                    let v1 = std.simd.u8x16.load_slice(solid, k - 1)
+                    let c1 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v1, 0, 0))).to_i64()
+                    let v2 = std.simd.u8x16.load_slice(solid, k + width)
+                    let c2 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v2, 0, 0))).to_i64()
+                    let v3 = std.simd.u8x16.load_slice(solid, k - width)
+                    let c3 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v3, 0, 0))).to_i64()
+                    let v4 = std.simd.u8x16.load_slice(solid, k + width + 1)
+                    let c4 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v4, 0, 0))).to_i64()
+                    let v5 = std.simd.u8x16.load_slice(solid, k + width - 1)
+                    let c5 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v5, 0, 0))).to_i64()
+                    let v6 = std.simd.u8x16.load_slice(solid, k - width + 1)
+                    let c6 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v6, 0, 0))).to_i64()
+                    let v7 = std.simd.u8x16.load_slice(solid, k - width - 1)
+                    let c7 = std.u32.popcount(mask & std.simd.boolx16.bitmask(std.simd.u8x16.in_range(v7, 0, 0))).to_i64()
+                    sum_x -= 4*(c0-c1)+c4-c5+c6-c7
+                    sum_y -= 4*(c2-c3)+c4+c5-c6-c7
+                    x += 16
+                    continue
+                }
+                x += std.u32.trailing_zeros(mask).to_i64()
+            }
+            if solid[(y*w+x).to_u64()] != body.to_u8() {
+                x += 1
+                continue
+            }
+            // Entirely surrounded solid cells have no fluid-side links.
+            if x > 0 && x + 1 < w && y > 0 && y + 1 < h {
+                let k = (y*w+x).to_u64()
+                if solid[k-1] != 0 && solid[k+1] != 0 && solid[k-width-1] != 0 && solid[k-width] != 0 && solid[k-width+1] != 0 && solid[k+width-1] != 0 && solid[k+width] != 0 && solid[k+width+1] != 0 {
+                    x += 1
+                    continue
+                }
+            }
+            for dy0 in 0..3 {
+                let dy = dy0.to_i64() - 1
+                for dx0 in 0..3 {
+                    let dx = dx0.to_i64() - 1
+                    if dx == 0 && dy == 0 { continue }
+                    let fx = x + dx
+                    let fy = y + dy
+                    if fx < 0 || fx >= w {
+                        if !periodic_x { continue }
+                        fx = (fx + w) % w
+                    }
+                    if fy < 0 || fy >= h {
+                        if !periodic_y { continue }
+                        fy = (fy + h) % h
+                    }
+                    if fx < x0 || fx > x1 || fy < y0 || fy > y1 { continue }
+                    if solid[(fy*w+fx).to_u64()] != 0 { continue }
+                    let weight: i64 = if dx == 0 || dy == 0 { 4 } else { 1 }
+                    sum_x -= weight * dx
+                    sum_y -= weight * dy
+                }
+            }
+            x += 1
+        }
+    }
+    out[0] = sum_x.to_f64() / 18.0
+    out[1] = sum_y.to_f64() / 18.0
+    1
+}
+
+test "closed body has exactly zero net rest pressure" {
+    let solid: Vec<u8> = Vec.filled(25, 0)
+    solid[12] = 1
+    let out: Vec<f64> = Vec.filled(2, 7.0)
+    assert rest_share(solid, mut out, 5, 5, 1, 0, 0, 0, 4, 4) == 1
+    assert out[0] == 0.0 && out[1] == 0.0
+}

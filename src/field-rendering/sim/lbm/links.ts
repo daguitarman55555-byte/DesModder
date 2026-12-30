@@ -22,6 +22,7 @@
  */
 
 import { CX, CY, Q, W } from "./lattice";
+import { tryBloodRestShare } from "./bloodPeriodic";
 
 export interface LinkGrid {
   nx: number;
@@ -235,7 +236,8 @@ export function restShare(
   body: number,
   solid: Uint8Array,
   grid: Pick<LinkGrid, "nx" | "ny" | "periodicX" | "periodicY">,
-  box?: readonly number[]
+  box?: readonly number[],
+  backend: "auto" | "typescript" = "auto"
 ): [number, number] {
   const { nx, ny } = grid;
   const periodic = grid.periodicX === true || grid.periodicY === true;
@@ -244,6 +246,22 @@ export function restShare(
   const j0 = limit ? Math.max(0, box[1] - 1) : 0;
   const i1 = limit ? Math.min(nx - 1, box[2] + 1) : nx - 1;
   const j1 = limit ? Math.min(ny - 1, box[3] + 1) : ny - 1;
+  if (backend === "auto") {
+    const accelerated = tryBloodRestShare(
+      solid,
+      nx,
+      ny,
+      body,
+      grid.periodicX === true,
+      grid.periodicY === true,
+      i0,
+      j0,
+      i1,
+      j1
+    );
+    if (accelerated !== undefined) return accelerated;
+  }
+
   const sum = [new Compensated(), new Compensated()];
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {

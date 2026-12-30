@@ -1,0 +1,6 @@
+fieldplay.wasm
+*.so
+*.dll
+*.dylib
+*.ll
+*.h

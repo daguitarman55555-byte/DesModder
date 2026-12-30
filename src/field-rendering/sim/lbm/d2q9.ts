@@ -45,6 +45,7 @@ import {
 } from "./boundaries";
 
 import { CX, CY, OPPOSITE, Q, W } from "./lattice";
+import { tryBloodPeriodicStep } from "./bloodPeriodic";
 
 export { CX, CY, OPPOSITE, Q, W };
 
@@ -262,6 +263,8 @@ const bits = new Float32Array(1);
 const bitsInt = new Int32Array(bits.buffer);
 
 export interface LatticeOptions {
+  /** Experimental accelerator; use typescript to reproduce the reference path. */
+  backend?: "auto" | "typescript";
   nx: number;
   ny: number;
   tau: number;
@@ -297,8 +300,11 @@ export class CpuD2Q9 {
   tau: number;
   force: readonly [number, number];
   steps = 0;
+  readonly backend: "auto" | "typescript";
+  lastBackend: "blood" | "typescript" = "typescript";
 
   constructor(options: LatticeOptions) {
+    this.backend = options.backend ?? "auto";
     this.nx = options.nx;
     this.ny = options.ny;
     this.cells = this.nx * this.ny;
@@ -395,6 +401,45 @@ export class CpuD2Q9 {
 
   step(count = 1) {
     const { nx, ny, cells, boundaries } = this;
+    this.lastBackend = "typescript";
+    if (
+      this.backend === "auto" &&
+      this.arithmetic === "float64" &&
+      !this.half &&
+      this.populations instanceof Float64Array &&
+      this.next instanceof Float64Array &&
+      SIDES.every((side) => boundaries[side].kind === "periodic") &&
+      !this.solid &&
+      !this.links &&
+      !this.psm &&
+      !this.forceField &&
+      !this.inlet &&
+      !this.inletLayer &&
+      !this.sponge &&
+      tryBloodPeriodicStep(
+        this.populations,
+        this.next,
+        this.deltaRho,
+        this.ux,
+        this.uy,
+        nx,
+        ny,
+        count,
+        this.tau,
+        this.force[0],
+        this.force[1],
+        this.smagorinsky
+      )
+    ) {
+      if (count % 2)
+        [this.populations, this.next] = [this.next, this.populations];
+      this.cellForce.fill(0);
+      this.cellBody.fill(0);
+      this.steps += count;
+      this.lastBackend = "blood";
+      return;
+    }
+
     const r = this.arithmetic === "float32" ? Math.fround : identity;
     const g = new Float64Array(Q);
     const pre = new Float64Array(Q);
