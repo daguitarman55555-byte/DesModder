@@ -550,3 +550,60 @@ finished: split the graph into 2, 4, and up to as many panes as can still
 be read. Each pane can run its own mode: regular 2D, 3D, geometry, complex,
 and a new multivariable analysis mode (a function of two variables in 3D
 beside its gradient and more). A mock-up comes first.
+
+## Faster Math (added 2026-12-29)
+
+How it works and what is measured is in `FASTER_MATH.md`. Times are for one
+slider step on this PC. What has no time has not been measured yet.
+
+### Build
+
+1. **Huge numbers in rows.** 10^(300!) down to 10^(−300!), shown like
+   `3.1415926536×10^{300^{300}}`. In steps:
+   1. A number kept as sign, digits and a tower of exponents, with + − × ÷,
+      powers, logarithms, roots and comparisons, saying how many digits are true.
+   2. Rows: `π·10^(300^300)`, `300!`, `2^(10^6)` and variables that hold them.
+   3. Sums, products and factorials of huge numbers, and lists of them.
+   4. Functions that pass through huge values and come back, as `e^x/e^(x−1)` at
+      x = 1000, on the graph.
+   5. Later, if wanted: axes that zoom past 10^300.
+2. **More true digits.** 30 or more in a row on request, for sums that cancel,
+   such as cos x's series at x = 100, where ordinary numbers keep none.
+3. **Integrals with a formula, found by the CAS.** It is already in the
+   extension. A checked formula would take the place of the adding up.
+4. **Double integrals** as one problem, not one inside the other.
+5. **Sums and integrals in 3D and implicit equations** checked for every
+   shortcut the ordinary curves have.
+6. **A small mark on a row** that says when a value is not certain, as with a
+   jump that may have been missed.
+
+### Make faster
+
+1. **A sum inside a sum.** Only the inner one is improved: 50 × 50 terms of
+   `sin(nx + am)/(n + m)` take 130 ms (Desmos 799). Where the term splits into a
+   part for n and one for m, it is two single sums.
+2. **3D surfaces of integrals and sums.** `∫₀ˣ sin(at + yt²) dt` takes 618 ms
+   (4,733), 20 sheets of `sin(ax + ky)` 320 ms (472).
+3. **3D surfaces that bend or jump a lot,** as `sin(x + 20y)` (25 to 29 ms, from
+   35 to 38) and `floor(ax)`, which gained a tenth.
+4. **100 or more separate curves.** Half the time is the page redrawing rows
+   that did not change.
+5. **Curves with very many jumps,** as `Σ mod(nx, a)` (280 ms, as in Desmos). The
+   places of the jumps are known from the formula, as they now are in integrals.
+6. **Bell curves to ∞,** `∫ e^(−at² + xt) dt`: 147 ms (190). It has a formula.
+7. **Two waves at once to ∞,** as `sin(t)cos(xt)/t²`, and `sin(t²)`.
+8. **Σ cos(n²x) and the like** use half the time of Desmos. Several terms side
+   by side, or the graphics card, could take more off.
+9. **Lists of curves with a power,** `sin(ax)^[1...100]`: 32 ms (72).
+
+### Fix
+
+1. **Slower than Desmos.** Up to twice as slow in a random search: a few products
+   and sums with `mod`, and some that run up to x. `Σ` with `mod(i, x)` and a
+   power is about 17% slower. Only the worst one found has been looked into.
+2. **Jumps that can be missed.** With x as an end, as in
+   `∫₀ˣ (floor(at) − floor(bt)) dt`, and in floors of a curve, as `floor(t²)`.
+3. **Digits lost beside a jump** in the older integral rule, from about the 9th,
+   next to much larger values.
+4. **`(t − t)/c` with c undefined** gives 0 and should be undefined.
+5. **Firefox:** there is no record of this plugin being tried there.
