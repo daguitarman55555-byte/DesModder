@@ -459,6 +459,10 @@ the way, or loses digits.
 
 ## Not covered yet
 
+- In `keptIntegral.ts`, a jump hidden between the last point looked at and the
+  end of a stretch counts for less than it can be worth, which can cost digits
+  from about the 9th beside much larger values. A stricter setting was tried and
+  made a value next to a pole worse instead.
 - Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over 12
   or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
@@ -470,8 +474,8 @@ the way, or loses digits.
   Surfaces full of jumps, such as `floor(ax)`, gained a tenth.
 - With 100 or more separate curves, half the time is the page redrawing rows.
 - An integral that ends where f is not smooth, as `∫₀¹ t^(x² + a) dt`, is
-  Desmos's own work, and finding that out makes it about 30% slower (11.3 to
-  14.8 ms a step). With hundreds of jumps in each of 100 integrals it is about 43
+  Desmos's own work, and finding that out makes it up to 50% slower (11.2 to
+  16.3 ms a step). With hundreds of jumps in each of 100 integrals it is about 43
   against 6, but Desmos's values are wrong from the sixth digit.
 - A sum with mod(i, x) and a power in it, drawn against x, can be about 17%
   slower than in Desmos (1.24 s and 1.46 s a step for 5,000 terms).

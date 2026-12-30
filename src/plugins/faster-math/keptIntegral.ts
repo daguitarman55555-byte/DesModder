@@ -336,7 +336,7 @@ class Side {
     // One huge value, next to a pole, must not make up for all the others.
     this.usual = (size - largest) * w;
     // Neither a missing nor an infinite value gets past a comparison.
-    this.off = Math.max(Math.abs(k - g), 4e-3 * jump) * w;
+    this.off = Math.max(Math.abs(k - g), 1e-4 * jump) * w;
     this.undefinedAt = missing;
   }
 }
